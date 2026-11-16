@@ -1,0 +1,22 @@
+# Build artifacts
+tsbs/cmd/tsbs_generate_data/tsbs_generate_data
+tsbs/cmd/tsbs_generate_data/tsbs_generate_data.exe
+projet/tsbs/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Datasets
+projet/datasets/devops_10k.txt
+projet/datasets/devops_100k.txt
+projet/datasets/devops_1m.txt
+
+# LaTeX build outputs
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.bbl
+report/*.blg
+report/*.synctex.gz

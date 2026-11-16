@@ -1,0 +1,124 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{cite}
+
+\geometry{margin=2.5cm}
+
+\title{\textbf{INFO-H-415 : Advanced Databases}\\
+\Large Projet : Analyse comparative et Benchmarking de bases de donn\'ees pour s\'eries temporelles (TSDB)\\
+\large \textbf{\'Etude d'InfluxDB et TimescaleDB face \`a la baseline relationnelle PostgreSQL}}
+
+\author{
+  \textbf{Bin\^ome A : Th\'eorie \& InfluxDB} \\
+  \textbf{Bin\^ome B : PostgreSQL Baseline, TimescaleDB \& Benchmarking} \\
+  \textit{Universit\'e Libre de Bruxelles (ULB)} \\
+  \textit{Titulaire : Prof. Esteban Zim\'anyi}
+}
+\date{Ann\'ee acad\'emique 2025--2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Ce projet s'inscrit dans le cadre du cours de bases de donn\'ees avanc\'ees (INFO-H-415) \`a l'ULB. Il \'etudie la technologie des bases de donn\'ees de s\'eries temporelles (Time Series Databases - TSDB) \`a travers deux syst\`emes majeurs repr\'esentatifs : \textbf{InfluxDB 2.7} (syst\`eme d\'edi\'e NoSQL fond\'e sur un moteur \textit{Time-Structured Merge Tree}) et \textbf{TimescaleDB} (extension relationnelle de PostgreSQL s'appuyant sur des \textit{hypertables} et le \textit{chunk pruning}). 
+
+Nous confrontons ces deux solutions \`a une r\'ef\'erence relationnelle classique (\textbf{PostgreSQL 16}). En nous appuyant sur les fondements th\'eoriques \'etablis r\'ecemment dans les travaux du Professeur Zim\'anyi sur la r\'econciliation des approches \textit{tuple timestamping} et \textit{attribute timestamping}~\cite{ahmed2025reconciling}, nous explicitons les limites intrins\`eques des mod\`eles temporels conventionnels face aux charges massives de m\'etriques continues. Un protocole exp\'erimental rigoureux, d\'eploy\'e sous contraintes strictes de ressources (quotas CPU/RAM identiques), \'evalue les performances en ingestion, en requ\^etes analytiques et en mises \`a jour sur des \'echelles de \textbf{1K, 10K, 100K et 1M} mesures g\'en\'er\'ees via la suite de r\'ef\'erence TSBS.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Introduction th\'eorique : Des bases temporelles classiques aux TSDB}
+
+\subsection{Limites du mod\`ele relationnel classique pour les donn\'ees temporelles}
+Dans les syst\`emes relationnels traditionnels respectant la premi\`ere forme normale (1NF), la repr\'esentation de l'\'evolution temporelle repose historiquement sur le concept de \textit{tuple timestamping}~\cite{snodgrass1999developing,ahmed2025reconciling}. Dans cette approche, chaque tuple est horodat\'e par un intervalle de validit\'e $[FromDate, ToDate)$ repr\'esentant la p\'eriode durant laquelle les valeurs des attributs sont constantes.
+
+Ce paradigme, couramment impl\'ement\'e dans les entrep\^ots de donn\'ees sous la forme de \textit{Slowly Changing Dimensions} de Type 2 (SCD Type 2)~\cite{kimball2013data} ou de mod\`eles temporels normalis\'es (TDW)~\cite{ahmed2025reconciling}, pr\'esente des limitations structurelles s\'ev\`eres :
+\begin{enumerate}
+    \item \textbf{Explosion volum\'etrique et redondance :} Toute modification d'un seul attribut oblige \`a cl\^ore l'intervalle courant et \`a ins\'erer un nouveau tuple dupliquant l'ensemble des autres attributs statiques.
+    \item \textbf{Complexit\'e algorithmique du Coalescing (\textit{coalesce operation}) :} Pour reconstituer l'intervalle maximal durant lequel un objet poss\`ede un \'etat donn\'e, il est n\'ecessaire de fusionner les intervalles qui se chevauchent ou se touchent. Comme d\'emontr\'e par Snodgrass~\cite{snodgrass1999developing} et r\'eaffirm\'e dans~\cite{ahmed2025reconciling}, le coalescing temporel en SQL standard exige des requ\^etes extr\^emement co\^uteuses impliquant jusqu'\`a trois pr\'edicats \texttt{NOT EXISTS} imbriqu\'es ou des scans de fen\^etres analytiques.
+    \item \textbf{D\'ecoupage de la ligne temporelle (\textit{timeline splitting}) :} Pour les agr\'egations temporelles (ex. calculer le nombre d'\'ev\'enements actifs \`a chaque instant), la ligne de temps doit \^etre d\'ecoup\'ee en sous-intervalles \'el\'ementaires via des jointures d'intervalles tr\`es p\'enalisantes.
+\end{enumerate}
+
+\subsection{L'apport de la r\'econciliation (\textit{Tuple} vs \textit{Attribute Timestamping})}
+Les travaux r\'ecents de Waqas Ahmed, Leticia G\'omez, Alejandro Vaisman et Esteban Zim\'anyi (VLDB 2025)~\cite{ahmed2025reconciling} d\'emontrent qu'il est possible de r\'econcilier l'approche par n-uplets et l'approche par attributs (\textit{attribute timestamping}) gr\^ace \`a des types temporels d\'edi\'es (tels que ceux int\'egr\'es dans MobilityDB). L'\'evolution temporelle d'une mesure y est repr\'esent\'ee de fa\c{c}on compacte dans un unique attribut (\textit{tfloat}, \textit{tint}), \'eliminant le besoin de coalescing redondant et acc\'el\'erant drastiquement les agr\'egations temporelles.
+
+\subsection{Sp\'ecificit\'e des Time Series Databases (TSDB)}
+Dans le contexte industriel moderne (DevOps, monitoring d'infrastructure, capteurs IoT), les donn\'ees ne sont gn\'eralement pas caract\'eris\'ees par des intervalles d'\'etats qui \'evoluent lentement, mais par des flux continus de m\'etriques ponctuelles horodat\'ees (\textit{point timestamping}) \`a haute fr\'equence d'\'echantillonnage.
+
+Les exigences fondamentales de ces charges sont :
+\begin{itemize}
+    \item Un d\'ebit d'ingestion \'elev\'e (milliers \`a millions de points par seconde).
+    \item Une compression tr\`es agressive des timestamps et des valeurs num\'eriques continues.
+    \item Un \'elagage efficace des donn\'ees selon des fen\^etres temporelles r\'ecentes (\textit{time window pruning}).
+    \item Des agr\'egations par fen\^etres glissantes (\textit{downsampling}, \textit{roll-up}).
+\end{itemize}
+
+Face \`a ces d\'efis, deux grandes familles d'architectures s'affrontent :
+\begin{enumerate}
+    \item \textbf{L'approche TSDB native d\'edi\'ee (InfluxDB) :} Repose sur une mod\'elisation sans sch\'ema strict (\textit{schemaless}), s\'eparant les m\'etadonn\'ees (\textit{tags}) index\'ees en m\'emoire vive (\textit{Time Series Index - TSI}) des valeurs num\'eriques compact\'ees sur disque via un moteur d\'edi\'e (\textit{Time-Structured Merge Tree - TSM}).
+    \item \textbf{L'approche relationnelle hybride (TimescaleDB) :} Conserve le moteur robuste de PostgreSQL mais partitionne automatiquement les tables en sous-tables temporelles (\textit{chunks}) formant une \textit{hypertable}. L'ex\'ecuteur de requ\^etes b\'en\'eficie du \textit{chunk pruning}, n'interrogeant que les partitions temporelles strictement n\'ecessaires sans parcourir la totalit\'e de la table.
+\end{enumerate}
+
+\section{Pr\'esentation des deux outils \'etudi\'es}
+
+\subsection{InfluxDB 2.7}
+\textit{\`A compl\'eter par le Bin\^ome A : Architecture TSM, TSI, langage de requ\^ete Flux vs InfluxQL, m\'ecanismes de r\'etention et d'ingestion par ligne de protocole (LP).}
+
+\subsection{TimescaleDB 2.x (sur PostgreSQL 16)}
+\textit{\`A compl\'eter par le Bin\^ome B : Hypertables, dimensionnement des chunks, compression colonnaire native, compatibilit\'e SQL int\'egrale, index B-Tree composites.}
+
+\section{M\'ethodologie de Benchmarking et Cas d'Usage}
+
+\subsection{Jeu de donn\'ees : Cas d'usage DevOps (TSBS)}
+Nous utilisons la suite standard \textbf{TSBS} (\textit{Time Series Benchmark Suite}) d\'evelopp\'ee par Timescale~\cite{tsbs2020}. Le sc\'enario retenu est le monitoring d'infrastructures serveurs (\textit{DevOps}) comportant des mesures d'utilisation processeur (\texttt{cpu}), comprenant :
+\begin{itemize}
+    \item \textbf{Horodatage :} \texttt{time} (TIMESTAMPTZ avec pr\'ecision \`a la nanoseconde/seconde).
+    \item \textbf{Dimensions / Tags :} \texttt{host}, \texttt{region}, \texttt{datacenter}, \texttt{rack}, etc.
+    \item \textbf{M\'etriques num\'eriques :} \texttt{usage\_user}, \texttt{usage\_system}, \texttt{usage\_idle}, etc.
+\end{itemize}
+
+\subsection{\'Echelles exp\'erimentales (\textit{Scale Factors})}
+Conform\'ement aux consignes de l'\'enonc\'e, nous testons le comportement (lin\'eaire ou exponentiel) sur 4 \'echelles strictes :
+\begin{itemize}
+    \item \textbf{Scale S (1K) :} 3\,600 mesures (10 h\^otes, 1 heure d'intervalle).
+    \item \textbf{Scale M (10K) :} 36\,000 mesures (100 h\^otes, 1 heure d'intervalle).
+    \item \textbf{Scale L (100K) :} 360\,000 mesures (1\,000 h\^otes, 1 heure d'intervalle).
+    \item \textbf{Scale XL (1M) :} 3\,600\,000 mesures (1\,000 h\^otes, 10 heures d'intervalle).
+\end{itemize}
+
+\subsection{Protocole d'ex\'ecution rigoureux}
+Chaque op\'eration (requ\^ete ou mise \`a jour) est r\'ep\'et\'ee $n = 6$ fois :
+\begin{enumerate}
+    \item La premi\`ere ex\'ecution \`a froid (\textit{cold cache}) est syst\'ematiquement ignor\'ee.
+    \item Les 5 ex\'ecutions suivantes \`a chaud (\textit{warm cache}) sont chronom\'etr\'ees.
+    \item La moyenne arithm\'etique et l'\'ecart-type sont calcul\'es.
+\end{enumerate}
+
+\subsection{Isolation mat\'erielle et Quotas Docker}
+Pour garantir une comparaison \'equitable (\textit{apples-to-apples comparison}), les trois conteneurs sont configur\'es avec des quotas de ressources identiques via Docker Compose :
+\begin{itemize}
+    \item \textbf{CPU limit :} 2.0 c{\oe}urs d\'edi\'es.
+    \item \textbf{Memory limit :} 4.0 Go de RAM.
+\end{itemize}
+
+\section{R\'esultats exp\'erimentaux et Analyse comparative}
+\textit{\`A compl\'eter suite aux runs des benchmarks (Mercredi 18 et Jeudi 19 novembre).}
+
+\section{Conclusion et Recommandations}
+\textit{\`A synth\'etiser pour la soutenance finale.}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
