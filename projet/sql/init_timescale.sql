@@ -1,5 +1,5 @@
 -- Connexion à la base devops sur le port 5433
-CREATE EXTENSION IF NOT EXISTS timescaledb;
+CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
 
 DROP TABLE IF EXISTS cpu CASCADE;
 
