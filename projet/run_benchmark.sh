@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
 # Capture the scale argument (default to 'unknown' if not provided)
 SCALE=${1:-"unknown"}
-CSV_FILE="summary_queries.csv"
+CSV_FILE="${SCRIPT_DIR}/summary_queries.csv"
 
 # Function to execute a query 6 times, calculate average (ignoring run 1), and save to CSV
 run_query() {

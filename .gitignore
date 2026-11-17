@@ -12,6 +12,10 @@ projet/datasets/devops_10k.txt
 projet/datasets/devops_100k.txt
 projet/datasets/devops_1m.txt
 
+# Benchmark outputs
+projet/summary_queries.csv
+projet/results_*.txt
+
 # LaTeX build outputs
 report/*.aux
 report/*.log

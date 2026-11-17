@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
 echo "================================================="
 echo " Starting Full Benchmark (1K -> 1M)              "
 echo "================================================="
 
 # Initialize the CSV file with headers
-CSV_FILE="summary_queries.csv"
+CSV_FILE="${SCRIPT_DIR}/summary_queries.csv"
 echo "scale,db,query_type,avg_time_ms" > "$CSV_FILE"
 
 # Loop over the 4 scales required by the project
@@ -16,7 +19,7 @@ for scale in "${SCALES[@]}"; do
     echo "-------------------------------------------------"
     echo " STEP: Cleaning and Injecting Data ($scale)      "
     echo "-------------------------------------------------"
-    ./setup_and_stream.sh $scale
+    ./setup_and_stream.sh "$scale"
     
     echo "-------------------------------------------------"
     echo " STEP: Running Measurements for $scale           "
