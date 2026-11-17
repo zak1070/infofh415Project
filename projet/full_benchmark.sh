@@ -5,6 +5,10 @@ echo "================================================="
 echo " Starting Full Benchmark (1K -> 1M)              "
 echo "================================================="
 
+# Initialize the CSV file with headers
+CSV_FILE="summary_queries.csv"
+echo "scale,db,query_type,avg_time_ms" > "$CSV_FILE"
+
 # Loop over the 4 scales required by the project
 SCALES=("1k" "10k" "100k" "1m")
 
@@ -12,17 +16,16 @@ for scale in "${SCALES[@]}"; do
     echo "-------------------------------------------------"
     echo " STEP: Cleaning and Injecting Data ($scale)      "
     echo "-------------------------------------------------"
-    # Call your Day 1 script to load the data
     ./setup_and_stream.sh $scale
     
     echo "-------------------------------------------------"
     echo " STEP: Running Measurements for $scale           "
     echo "-------------------------------------------------"
-    # Redirect the output to a text file specific to the scale
-    ./run_benchmark.sh > "results_${scale}.txt"
+    # Pass the scale to the benchmark script so it writes to the CSV correctly
+    ./run_benchmark.sh "$scale"
     
-    echo "-> Results for $scale saved in results_${scale}.txt"
+    echo "-> Results for $scale added to $CSV_FILE"
     echo ""
 done
 
-echo "Full benchmark completed! Ready for CSV extraction on Day 3."
+echo "Full benchmark completed! Open $CSV_FILE to see the structured results."
