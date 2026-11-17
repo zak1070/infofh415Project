@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""
-Convert Influx Line Protocol (devops cpu metric) to TSV for PostgreSQL / TimescaleDB COPY.
-Columns output: time \t host \t region \t usage_user \t usage_system \t usage_idle
-"""
 import sys
 from datetime import datetime, timezone
 

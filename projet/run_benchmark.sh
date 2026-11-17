@@ -35,7 +35,6 @@ run_query() {
     echo "$SCALE,$db_name,$query_name,$avg_time" >> "$CSV_FILE"
 }
 
-# 1. update-single
 Q_PG_UPD="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"UPDATE cpu SET usage_user = 99 WHERE host = 'host_0' AND time = '2026-01-01 00:00:00+00';\""
 Q_TS_UPD="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"UPDATE cpu SET usage_user = 99 WHERE host = 'host_0' AND time = '2026-01-01 00:00:00+00';\""
 Q_INX_UPD="echo 'cpu,hostname=host_0,region=eu-central-1 usage_user=99i 1767225600000000000' | docker exec -i tsdb_influx influx write --bucket devops --org ulb --token super-secret-admin-token --format lp"
@@ -44,7 +43,6 @@ run_query "PostgreSQL" "update-single" "$Q_PG_UPD"
 run_query "TimescaleDB" "update-single" "$Q_TS_UPD"
 run_query "InfluxDB" "update-single" "$Q_INX_UPD"
 
-# 2. cpu-max-all-1
 Q_PG_MAX="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"SELECT MAX(usage_user) FROM cpu WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';\""
 Q_TS_MAX="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"SELECT MAX(usage_user) FROM cpu WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';\""
 Q_INX_MAX="docker exec -i tsdb_influx influx query --org ulb --token super-secret-admin-token 'from(bucket:\"devops\") |> range(start: 2026-01-01T00:00:00Z, stop: 2026-01-01T01:00:00Z) |> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_user\") |> max()'"
@@ -53,7 +51,6 @@ run_query "PostgreSQL" "cpu-max-all-1" "$Q_PG_MAX"
 run_query "TimescaleDB" "cpu-max-all-1" "$Q_TS_MAX"
 run_query "InfluxDB" "cpu-max-all-1" "$Q_INX_MAX"
 
-# 3. lastpoint
 Q_PG_LAST="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"SELECT DISTINCT ON (host) time, host, usage_user FROM cpu ORDER BY host, time DESC;\""
 Q_TS_LAST="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"SELECT DISTINCT ON (host) time, host, usage_user FROM cpu ORDER BY host, time DESC;\""
 Q_INX_LAST="docker exec -i tsdb_influx influx query --org ulb --token super-secret-admin-token 'from(bucket:\"devops\") |> range(start:0) |> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_user\") |> last()'"
@@ -62,7 +59,6 @@ run_query "PostgreSQL" "lastpoint" "$Q_PG_LAST"
 run_query "TimescaleDB" "lastpoint" "$Q_TS_LAST"
 run_query "InfluxDB" "lastpoint" "$Q_INX_LAST"
 
-# 4. double-groupby-all
 Q_PG_GROUP="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"SELECT date_trunc('minute', time) AS minute, region, AVG(usage_user) FROM cpu GROUP BY minute, region;\""
 Q_TS_GROUP="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"SELECT time_bucket('1 minute', time) AS minute, region, AVG(usage_user) FROM cpu GROUP BY minute, region;\""
 Q_INX_GROUP="docker exec -i tsdb_influx influx query --org ulb --token super-secret-admin-token 'from(bucket:\"devops\") |> range(start: 2026-01-01T00:00:00Z, stop: 2026-01-01T01:00:00Z) |> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_user\") |> aggregateWindow(every: 1m, fn: mean) |> group(columns: [\"region\"])'"
