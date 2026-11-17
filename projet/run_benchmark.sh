@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -e
+
+# Function to execute a query 6 times and calculate the average (ignoring run 1)
+run_query() {
+    local db_name=$1
+    local query_name=$2
+    local exec_cmd=$3
+
+    echo "================================================="
+    echo " DB: $db_name | Query: $query_name"
+    echo "================================================="
+    
+    total_time=0
+    
+    for i in {1..6}; do
+        start=$(date +%s%3N)
+        
+        # Execute the command, hiding the data output (/dev/null)
+        eval "$exec_cmd" > /dev/null
+        
+        end=$(date +%s%3N)
+        duration=$((end - start))
+        
+        if [ $i -eq 1 ]; then
+            echo "  Run 1 (Cold cache ignored) : ${duration} ms"
+        else
+            echo "  Run $i : ${duration} ms"
+            total_time=$((total_time + duration))
+        fi
+    done
+    
+    avg_time=$((total_time / 5))
+    echo "  -> AVERAGE TIME (Runs 2 to 6) : ${avg_time} ms"
+    echo ""
+}
+
+echo "Starting performance tests (on current data)..."
+echo ""
+
+# --- QUERY 1: cpu-max-all-1 ---
+Q_PG_MAX="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"SELECT MAX(usage_user) FROM cpu WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';\""
+Q_TS_MAX="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"SELECT MAX(usage_user) FROM cpu WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';\""
+Q_INX_MAX="docker exec -i tsdb_influx influx query --org ulb --token super-secret-admin-token 'from(bucket:\"devops\") |> range(start: 2026-01-01T00:00:00Z, stop: 2026-01-01T01:00:00Z) |> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_user\") |> max()'"
+
+run_query "PostgreSQL" "cpu-max-all-1" "$Q_PG_MAX"
+run_query "TimescaleDB" "cpu-max-all-1" "$Q_TS_MAX"
+run_query "InfluxDB" "cpu-max-all-1" "$Q_INX_MAX"
+
+
+# --- QUERY 2: lastpoint ---
+Q_PG_LAST="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"SELECT DISTINCT ON (host) time, host, usage_user FROM cpu ORDER BY host, time DESC;\""
+Q_TS_LAST="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"SELECT DISTINCT ON (host) time, host, usage_user FROM cpu ORDER BY host, time DESC;\""
+Q_INX_LAST="docker exec -i tsdb_influx influx query --org ulb --token super-secret-admin-token 'from(bucket:\"devops\") |> range(start:0) |> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_user\") |> last()'"
+
+run_query "PostgreSQL" "lastpoint" "$Q_PG_LAST"
+run_query "TimescaleDB" "lastpoint" "$Q_TS_LAST"
+run_query "InfluxDB" "lastpoint" "$Q_INX_LAST"
+
+echo "Benchmark completed!"
