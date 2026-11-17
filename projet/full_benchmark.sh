@@ -10,7 +10,6 @@ echo "scale,db,query_type,avg_time_ms" > "$CSV_FILE"
 SCALES=("1k" "10k" "100k" "1m")
 
 for scale in "${SCALES[@]}"; do
-    echo "--- Scale $scale ---"
     ./setup_and_stream.sh "$scale"
     ./run_benchmark.sh "$scale"
 done
