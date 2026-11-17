@@ -57,4 +57,13 @@ run_query "PostgreSQL" "lastpoint" "$Q_PG_LAST"
 run_query "TimescaleDB" "lastpoint" "$Q_TS_LAST"
 run_query "InfluxDB" "lastpoint" "$Q_INX_LAST"
 
+# double-groupby-all
+Q_PG_GROUP="docker exec -i tsdb_postgres psql -U postgres -d devops -c \"SELECT date_trunc('minute', time) AS minute, region, AVG(usage_user) FROM cpu GROUP BY minute, region;\""
+Q_TS_GROUP="docker exec -i tsdb_timescale psql -U postgres -d devops -c \"SELECT time_bucket('1 minute', time) AS minute, region, AVG(usage_user) FROM cpu GROUP BY minute, region;\""
+Q_INX_GROUP="docker exec -i tsdb_influx influx query --org ulb --token super-secret-admin-token 'from(bucket:\"devops\") |> range(start: 2026-01-01T00:00:00Z, stop: 2026-01-01T01:00:00Z) |> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_user\") |> aggregateWindow(every: 1m, fn: mean) |> group(columns: [\"region\"])'"
+
+run_query "PostgreSQL" "double-groupby-all" "$Q_PG_GROUP"
+run_query "TimescaleDB" "double-groupby-all" "$Q_TS_GROUP"
+run_query "InfluxDB" "double-groupby-all" "$Q_INX_GROUP"
+
 echo "Benchmark completed!"
