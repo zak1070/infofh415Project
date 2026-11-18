@@ -1,0 +1,29 @@
+Analyse SQL Profiling : PostgreSQL vs TimescaleDB (cpu-max-all-1)
+==================================================================
+
+Requête testée (sur le dataset 1M = 1 000 000 lignes, 2026-01-01 00:00:00+00 -> 02:46:40+00) :
+SELECT MAX(usage_user) FROM cpu
+WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';
+
+1. Preuves dans PostgreSQL vanille (explain_pg.txt)
+---------------------------------------------------
+- Opérateur : `Parallel Seq Scan on cpu`
+- PostgreSQL parcourt la table globale `cpu` dans son intégralité :
+  - `Rows Removed by Filter: 213333` (sur `loops=3`, soit ~640 000 lignes lues puis rejetées)
+  - `actual ... rows=120000 loops=3` (360 000 lignes conservées)
+  - `Buffers: shared hit=96 read=10232` -> **10 328 blocs** lus au total.
+- Raison : l'index défini dans `init_postgres.sql` est `idx_cpu_host_time ON cpu(host, time DESC)`. Comme `host` est en première position et n'est pas filtré dans le `WHERE`, PostgreSQL ne peut pas utiliser cet index et bascule sur un scan séquentiel complet de la table.
+- Temps d'exécution mesuré (à froid sur ce run) : `39.288 ms`.
+
+2. Preuves dans TimescaleDB (explain_ts.txt)
+--------------------------------------------
+- Opérateur : `Parallel Index Scan using _hyper_10_10_chunk_cpu_time_idx on _hyper_10_10_chunk`
+- TimescaleDB ne scanne pas la table parente abstraite : le planificateur résout directement le chunk temporel concerné (`_hyper_10_10_chunk`) et utilise l'index temporel automatique `_hyper_10_10_chunk_cpu_time_idx` (`Index Cond` sur `time`).
+- Aucune ligne n'est rejetée par filtre (`Rows Removed by Filter` absent : seules les `360 000` lignes de l'intervalle `[00:00, 01:00)` sont lues).
+- `Buffers: shared hit=721 read=3712` -> **4 433 blocs** lus au total (~2,3x moins d'I/O pages que PostgreSQL).
+- Temps d'exécution mesuré (à froid sur ce run, `read=3712`) : `112.083 ms` (une fois en cache chaud dans `run_benchmark.sh`, la moyenne tombe à `92 ms` incluant l'overhead `docker exec`).
+
+3. Remarque importante sur le Chunk Pruning (configuration actuelle)
+--------------------------------------------------------------------
+- Dans `timescaledb_information.chunks`, la table `cpu` ne contient actuellement qu'un seul chunk (`_hyper_10_10_chunk`, plage `[2026-01-01 00:00:00+00, 2026-01-08 00:00:00+00)`), car `create_hypertable('cpu', 'time')` utilise par défaut un `chunk_time_interval` de 7 jours alors que le dataset 1M ne couvre que 2h46m40s.
+- Le chunk pruning est donc visible par le ciblage direct du chunk `_hyper_10_10_chunk` et de son index temporel local (sans scan global ni filtre post-lecture), mais l'élimination de multiples chunks (`Chunks excluded`) deviendrait encore plus marquée avec un `chunk_time_interval => INTERVAL '1 hour'` (qui créerait 3 chunks et en exclurait 2 sur 3 pour cette requête).

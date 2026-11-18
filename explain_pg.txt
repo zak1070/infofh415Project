@@ -1,0 +1,20 @@
+﻿                                                                           QUERY PLAN                                                                           
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=17951.41..17951.42 rows=1 width=8) (actual time=37.723..39.231 rows=1 loops=1)
+   Buffers: shared hit=96 read=10232
+   ->  Gather  (cost=17951.19..17951.40 rows=2 width=8) (actual time=37.633..39.226 rows=3 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=96 read=10232
+         ->  Partial Aggregate  (cost=16951.19..16951.20 rows=1 width=8) (actual time=36.148..36.149 rows=1 loops=3)
+               Buffers: shared hit=96 read=10232
+               ->  Parallel Seq Scan on cpu  (cost=0.00..16578.00 rows=149277 width=8) (actual time=0.012..30.163 rows=120000 loops=3)
+                     Filter: (("time" >= '2026-01-01 00:00:00+00'::timestamp with time zone) AND ("time" < '2026-01-01 01:00:00+00'::timestamp with time zone))
+                     Rows Removed by Filter: 213333
+                     Buffers: shared hit=96 read=10232
+ Planning:
+   Buffers: shared hit=94 read=11
+ Planning Time: 2.024 ms
+ Execution Time: 39.288 ms
+(16 rows)
+
