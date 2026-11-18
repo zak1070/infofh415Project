@@ -114,7 +114,97 @@ Pour garantir une comparaison \'equitable (\textit{apples-to-apples comparison})
 \end{itemize}
 
 \section{R\'esultats exp\'erimentaux et Analyse comparative}
-\textit{\`A compl\'eter suite aux runs des benchmarks (Mercredi 18 et Jeudi 19 novembre).}
+
+\subsection{Synth\`ese des mesures et faits marquants}
+Les mesures r\'ealis\'ees lors du benchmark multi-\'echelles (1K, 10K, 100K et 1M) mettent en \'evidence plusieurs r\'esultats cl\'es \`a retenir pour l'analyse et la soutenance :
+
+\begin{enumerate}
+    \item \textbf{Requ\^ete \texttt{lastpoint} \`a 1M d'objets (Victoire \'ecrasante de TimescaleDB) :}
+    \begin{itemize}
+        \item \textbf{Mesures :} TimescaleDB r\'ealise la requ\^ete en \textbf{102~ms} contre \textbf{758~ms} pour PostgreSQL vanille, soit une acc\'el\'eration nette d'un facteur \textbf{7,4$\times$}. InfluxDB se place \`a \textbf{226~ms}.
+        \item \textbf{Explication :} PostgreSQL doit trier et d\'edupliquer (\texttt{Sort + Unique}) l'int\'egralit\'e du million de lignes pour r\'esoudre le \texttt{DISTINCT ON (host)}. \`A l'oppos\'e, TimescaleDB tire parti de la structure partitionn\'ee de ses hypertables et de l'index composite par chunk pour court-circuiter l'exploration exhaustive (\textit{skip scan}).
+    \end{itemize}
+
+    \item \textbf{Requ\^ete \texttt{double-groupby-all} \`a 100K et 1M (Faiblesse du moteur Flux d'InfluxDB) :}
+    \begin{itemize}
+        \item \textbf{Mesures :} \`A 1M, TimescaleDB prend \textbf{170~ms}, PostgreSQL \textbf{276~ms}, tandis qu'InfluxDB s'effondre \`a \textbf{1473~ms}. Ce d\'ecrochage \'etait d\'ej\`a marqu\'e \`a 100K (1509~ms contre ~104~ms pour TimescaleDB).
+        \item \textbf{Explication :} La fonction native \texttt{time\_bucket} de TimescaleDB est compil\'ee en C au c{\oe}ur du moteur relationnel et surpasse le \texttt{date\_trunc} de PostgreSQL. InfluxDB 2.7 subit l'interpr\'etation tr\`es co\^uteuse de Flux pour regrouper et fen\^etrer les s\'eries temporelles en m\'emoire vive sans optimiseur vectoris\'e.
+    \end{itemize}
+
+    \item \textbf{Preuve mat\'erielle du Chunk Pruning (\textit{SQL Profiling} I/O) :}
+    \begin{itemize}
+        \item \textbf{Mesures sur \texttt{cpu-max-all-1} (1M lignes) :} L'analyse par \texttt{EXPLAIN (ANALYZE, BUFFERS)} d\'emontre que PostgreSQL lit \textbf{10\,328 blocs} (\texttt{Parallel Seq Scan} avec $640\,000$ lignes rejet\'ees par le filtre temporel). TimescaleDB ne lit que \textbf{4\,433 blocs} (\textbf{2,3$\times$ moins d'I/O}) en ciblant directement l'index temporel local du chunk concern\'e sans aucun rejet par filtre.
+        \item \textbf{Piste d'optimisation :} Avec un partitionnement horaire (\texttt{chunk\_time\_interval => INTERVAL '1 hour'}) au lieu de l'intervalle par d\'efaut de 7 jours, le planificateur \'eliminerait physiquement 2 chunks sur 3 (\textit{true chunk exclusion}).
+    \end{itemize}
+
+    \item \textbf{Mise \`a jour ponctuelle (\texttt{update-single}) :}
+    \begin{itemize}
+        \item \textbf{Mesures :} Comportement constant et identique pour les trois moteurs (\textbf{83 \`a 106~ms}), ind\'ependamment du volume global de la base (1K \`a 1M).
+        \item \textbf{Explication :} La recherche cibl\'ee par index B-Tree (sur \texttt{host, time}) dans les bases SQL ou via le Time Series Index (TSI) dans InfluxDB isole instantan\'ement l'enregistrement cible sans balayage s\'equentiel.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Tableau synth\'etique des r\'esultats (Temps moyen en ms)}
+
+\begin{table}[h!]
+\centering
+\small
+\begin{tabular}{llrrrr}
+\toprule
+\textbf{Op\'eration} & \textbf{Base de donn\'ees} & \textbf{1K} & \textbf{10K} & \textbf{100K} & \textbf{1M} \\
+\midrule
+\texttt{update-single}  & PostgreSQL  & 106 & 86 & 91 & 83 \\
+                        & TimescaleDB & 95  & 86 & 96 & 92 \\
+                        & InfluxDB    & 106 & 93 & 91 & 92 \\
+\midrule
+\texttt{cpu-max-all-1}  & PostgreSQL  & 94  & 81 & 86 & 94 \\
+                        & TimescaleDB & 104 & 86 & 104 & 116 \\
+                        & InfluxDB    & 102 & 93 & 194 & 207 \\
+\midrule
+\texttt{lastpoint}      & PostgreSQL  & 93  & 87 & 98 & \textbf{758} \\
+                        & TimescaleDB & 99  & 83 & 89 & \textbf{102} \\
+                        & InfluxDB    & 94  & 96 & 184 & 226 \\
+\midrule
+\texttt{double-groupby} & PostgreSQL  & 92  & 79 & 105 & 276 \\
+                        & TimescaleDB & 96  & 86 & 104 & \textbf{170} \\
+                        & InfluxDB    & 116 & 239 & \textbf{1509} & \textbf{1473} \\
+\bottomrule
+\end{tabular}
+\caption{Temps d'ex\'ecution moyens (\textit{warm cache}, moyenne des runs 2 \`a 6) selon l'\'echelle de donn\'ees.}
+\label{tab:benchmark_results}
+\end{table}
+
+\subsection{Courbes d'\'evolution des performances}
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/plot_lastpoint.png}
+    \caption{Requ\^ete \texttt{lastpoint} : d\'ecrochage de PostgreSQL \`a 1M et r\'esistance de TimescaleDB.}
+    \label{fig:lastpoint}
+\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/plot_double-groupby-all.png}
+    \caption{Requ\^ete \texttt{double-groupby-all} : efficacit\'e de \texttt{time\_bucket} face \`a Flux.}
+    \label{fig:double_groupby}
+\end{minipage}
+\vspace{0.4cm}
+
+\begin{minipage}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/plot_cpu-max-all-1.png}
+    \caption{Requ\^ete \texttt{cpu-max-all-1} : agr\'egation temporelle sur fen\^etre d'une heure.}
+    \label{fig:cpu_max}
+\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figures/plot_update-single.png}
+    \caption{Op\'eration \texttt{update-single} : stabilit\'e de l'acc\`es ponctuel par index.}
+    \label{fig:update_single}
+\end{minipage}
+\end{figure}
 
 \section{Conclusion et Recommandations}
 \textit{\`A synth\'etiser pour la soutenance finale.}
