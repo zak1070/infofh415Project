@@ -1,19 +1,24 @@
-﻿                                                                                          QUERY PLAN                                                                                           
------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Finalize Aggregate  (cost=11699.86..11699.87 rows=1 width=8) (actual time=110.508..112.044 rows=1 loops=1)
-   Buffers: shared hit=721 read=3712
-   ->  Gather  (cost=11699.64..11699.85 rows=2 width=8) (actual time=110.503..112.039 rows=3 loops=1)
-         Workers Planned: 2
-         Workers Launched: 2
-         Buffers: shared hit=721 read=3712
-         ->  Partial Aggregate  (cost=10699.64..10699.65 rows=1 width=8) (actual time=108.213..108.214 rows=1 loops=3)
-               Buffers: shared hit=721 read=3712
-               ->  Parallel Index Scan using _hyper_10_10_chunk_cpu_time_idx on _hyper_10_10_chunk  (cost=0.42..10322.91 rows=150691 width=8) (actual time=0.545..103.174 rows=120000 loops=3)
-                     Index Cond: (("time" >= '2026-01-01 00:00:00+00'::timestamp with time zone) AND ("time" < '2026-01-01 01:00:00+00'::timestamp with time zone))
-                     Buffers: shared hit=721 read=3712
+                                                                        QUERY PLAN                                                                        
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=7407.29..7407.30 rows=1 width=8) (actual time=16.265..17.548 rows=1 loops=1)
+   Buffers: shared hit=3760
+   ->  Gather  (cost=4203.53..7407.29 rows=2 width=8) (actual time=15.042..17.542 rows=3 loops=1)
+         Workers Planned: 1
+         Workers Launched: 1
+         Buffers: shared hit=3760
+         ->  Parallel Append  (cost=3203.53..6407.09 rows=2 width=8) (actual time=13.915..14.485 rows=2 loops=2)
+               Buffers: shared hit=3760
+               ->  Partial Aggregate  (cost=3203.53..3203.54 rows=1 width=8) (actual time=7.062..7.063 rows=1 loops=2)
+                     Buffers: shared hit=1880
+                     ->  Parallel Seq Scan on _hyper_14_19_chunk  (cost=0.00..2938.82 rows=105882 width=8) (actual time=0.003..4.240 rows=90000 loops=2)
+                           Buffers: shared hit=1880
+               ->  Partial Aggregate  (cost=3203.53..3203.54 rows=1 width=8) (actual time=14.823..14.824 rows=1 loops=1)
+                     Buffers: shared hit=1880
+                     ->  Parallel Seq Scan on _hyper_14_20_chunk  (cost=0.00..2938.82 rows=105882 width=8) (actual time=0.003..9.171 rows=180000 loops=1)
+                           Buffers: shared hit=1880
  Planning:
-   Buffers: shared hit=800 read=3
- Planning Time: 2.513 ms
- Execution Time: 112.083 ms
-(15 rows)
+   Buffers: shared hit=832
+ Planning Time: 2.872 ms
+ Execution Time: 17.608 ms
+(20 rows)
 

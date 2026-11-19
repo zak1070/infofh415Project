@@ -10,3 +10,4 @@ CREATE TABLE cpu (
 );
 
 CREATE INDEX idx_cpu_host_time ON cpu(host, time DESC);
+CREATE INDEX idx_cpu_time ON cpu(time DESC);

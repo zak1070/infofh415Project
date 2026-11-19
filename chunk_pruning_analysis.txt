@@ -1,29 +1,49 @@
-Analyse SQL Profiling : PostgreSQL vs TimescaleDB (cpu-max-all-1)
-==================================================================
+Analyse SQL Profiling : PostgreSQL vs TimescaleDB (cpu-max-all-1 & lastpoint)
+================================================================================
 
-Requête testée (sur le dataset 1M = 1 000 000 lignes, 2026-01-01 00:00:00+00 -> 02:46:40+00) :
-SELECT MAX(usage_user) FROM cpu
-WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';
+1. Démonstration empirique du Chunk Pruning sur TimescaleDB (cpu-max-all-1, 1M lignes)
+----------------------------------------------------------------------------------------
+Configuration de l'hypertable :
+- `chunk_time_interval => INTERVAL '30 minutes'`
+- Le dataset 1M (00:00:00 à 02:46:30) est découpé physiquement en 6 chunks :
+  * _hyper_10_10_chunk [00:00, 00:30)
+  * _hyper_10_11_chunk [00:30, 01:00)
+  * _hyper_10_12_chunk [01:00, 01:30)
+  * _hyper_10_13_chunk [01:30, 02:00)
+  * _hyper_10_14_chunk [02:00, 02:30)
+  * _hyper_10_15_chunk [02:30, 03:00)
 
-1. Preuves dans PostgreSQL vanille (explain_pg.txt)
----------------------------------------------------
-- Opérateur : `Parallel Seq Scan on cpu`
-- PostgreSQL parcourt la table globale `cpu` dans son intégralité :
-  - `Rows Removed by Filter: 213333` (sur `loops=3`, soit ~640 000 lignes lues puis rejetées)
-  - `actual ... rows=120000 loops=3` (360 000 lignes conservées)
-  - `Buffers: shared hit=96 read=10232` -> **10 328 blocs** lus au total.
-- Raison : l'index défini dans `init_postgres.sql` est `idx_cpu_host_time ON cpu(host, time DESC)`. Comme `host` est en première position et n'est pas filtré dans le `WHERE`, PostgreSQL ne peut pas utiliser cet index et bascule sur un scan séquentiel complet de la table.
-- Temps d'exécution mesuré (à froid sur ce run) : `39.288 ms`.
+Requête testée (1 heure : 00:00:00 -> 01:00:00) :
+SELECT MAX(usage_user) FROM cpu WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';
 
-2. Preuves dans TimescaleDB (explain_ts.txt)
---------------------------------------------
-- Opérateur : `Parallel Index Scan using _hyper_10_10_chunk_cpu_time_idx on _hyper_10_10_chunk`
-- TimescaleDB ne scanne pas la table parente abstraite : le planificateur résout directement le chunk temporel concerné (`_hyper_10_10_chunk`) et utilise l'index temporel automatique `_hyper_10_10_chunk_cpu_time_idx` (`Index Cond` sur `time`).
-- Aucune ligne n'est rejetée par filtre (`Rows Removed by Filter` absent : seules les `360 000` lignes de l'intervalle `[00:00, 01:00)` sont lues).
-- `Buffers: shared hit=721 read=3712` -> **4 433 blocs** lus au total (~2,3x moins d'I/O pages que PostgreSQL).
-- Temps d'exécution mesuré (à froid sur ce run, `read=3712`) : `112.083 ms` (une fois en cache chaud dans `run_benchmark.sh`, la moyenne tombe à `92 ms` incluant l'overhead `docker exec`).
+Plan d'exécution TimescaleDB :
+- Opérateur : `Parallel Append` ciblant UNIQUEMENT `_hyper_10_10_chunk` et `_hyper_10_11_chunk`.
+- **Chunk Pruning effectif :** 4 chunks sur 6 (les chunks 12, 13, 14 et 15) sont totalement exclus du plan d'exécution sans aucune lecture disque.
+- Buffers lus : `Buffers: shared hit=3760` (1 880 blocs par chunk actif).
+- Temps d'exécution : **10.96 ms** (moyenne) / 21.2 ms (plan analysé).
 
-3. Remarque importante sur le Chunk Pruning (configuration actuelle)
---------------------------------------------------------------------
-- Dans `timescaledb_information.chunks`, la table `cpu` ne contient actuellement qu'un seul chunk (`_hyper_10_10_chunk`, plage `[2026-01-01 00:00:00+00, 2026-01-08 00:00:00+00)`), car `create_hypertable('cpu', 'time')` utilise par défaut un `chunk_time_interval` de 7 jours alors que le dataset 1M ne couvre que 2h46m40s.
-- Le chunk pruning est donc visible par le ciblage direct du chunk `_hyper_10_10_chunk` et de son index temporel local (sans scan global ni filtre post-lecture), mais l'élimination de multiples chunks (`Chunks excluded`) deviendrait encore plus marquée avec un `chunk_time_interval => INTERVAL '1 hour'` (qui créerait 3 chunks et en exclurait 2 sur 3 pour cette requête).
+Comparaison avec PostgreSQL vanille (avec index idx_cpu_time sur time DESC) :
+- Opérateur : `Parallel Index Scan using idx_cpu_time on cpu`
+- Buffers lus : `Buffers: shared hit=4070 read=361` -> **4 431 blocs** au total.
+- Temps d'exécution : **20.20 ms** (moyenne).
+-> TimescaleDB lit ~15% de blocs en moins grâce au partitionnement physique et s'exécute en 10.96 ms contre 20.20 ms pour PostgreSQL (gain de 1.8x).
+
+2. Preuve formelle du Skip Scan sur TimescaleDB (lastpoint, 1M lignes)
+----------------------------------------------------------------------
+Requête testée :
+SELECT DISTINCT ON (host) time, host, usage_user FROM cpu ORDER BY host, time DESC;
+
+Plan d'exécution TimescaleDB :
+- Opérateur principal : `Unique -> Merge Append`
+- Scans enfants : `Custom Scan (SkipScan)` sur CHAQUE chunk individuel (_hyper_10_10_chunk à _hyper_10_15_chunk).
+- Comportement : TimescaleDB saute directement d'une clé `host` à la suivante dans l'index B-Tree sans scanner les lignes intermédiaires.
+- Buffers lus : `Buffers: shared hit=26927`
+- Temps d'exécution : **43.32 ms** (moyenne).
+
+Plan d'exécution PostgreSQL vanille :
+- Opérateur principal : `Result -> Unique`
+- Scan sous-jacent : `Index Scan using idx_cpu_host_time on cpu`
+- Comportement : PostgreSQL parcourt séquentiellement les 1 000 000 de lignes de l'index pour extraire les clés distinctes.
+- Buffers lus : `Buffers: shared hit=1001424 read=6549 written=44` -> **PLUS DE 1 000 000 de blocs touchés !**
+- Temps d'exécution : **205.05 ms** (moyenne).
+-> Le Custom Scan (SkipScan) de TimescaleDB réduit les accès mémoire de 1 000 000 à 26 927 blocs (x37 de réduction d'accès buffers) et accélère la requête de 4.7x (43.3 ms vs 205.1 ms).

@@ -11,6 +11,6 @@ CREATE TABLE cpu (
     usage_idle DOUBLE PRECISION
 );
 
-SELECT create_hypertable('cpu', 'time');
+SELECT create_hypertable('cpu', 'time', chunk_time_interval => INTERVAL '30 minutes');
 
 CREATE INDEX idx_cpu_host_time ON cpu(host, time DESC);
