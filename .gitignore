@@ -24,3 +24,5 @@ report/*.bbl
 report/*.blg
 report/*.synctex.gz
 report/*.pdf
+report/*.fdb_latexmk
+report/*.fls
