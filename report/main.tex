@@ -8,6 +8,7 @@
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{array}
 \usepackage{listings}
 \usepackage[table]{xcolor}
 \usepackage{cite}
@@ -18,9 +19,10 @@
 \large \textbf{A Study of InfluxDB and TimescaleDB against the Relational Baseline PostgreSQL}}
 
 \author{
-  \textbf{Zakaria M'Hamdi} \quad \textbf{Moncef Ghorafi} \\
-  \textbf{Aymane El Homaidi} \quad \textbf{Wassim Turk} \\[0.5em]
-  \textit{Subgroup A: Theory \& InfluxDB} \quad|\quad \textit{Subgroup B: PostgreSQL Baseline, TimescaleDB \& Benchmarking} \\[0.3em]
+  \textbf{Zakaria M'Hamdi} \qquad \textbf{Moncef Ghorafi} \\
+  \textbf{Aymane El Homaidi} \qquad \textbf{Wassim Turk} \\[0.5em]
+  \textit{Subgroup A: Theory \& InfluxDB} \\
+  \textit{Subgroup B: PostgreSQL Baseline, TimescaleDB \& Benchmarking} \\[0.4em]
   \textit{Universit\'e Libre de Bruxelles (ULB) -- Master in Computer Science} \\
   \textit{Lecturer: Prof. Esteban Zim\'anyi}
 }
@@ -68,7 +70,7 @@ These workloads impose four core architectural requirements:
 To meet these demands, two competing architectural paradigms have emerged:
 \begin{enumerate}
     \item \textbf{Dedicated Native TSDB Architecture (InfluxDB):} Adopts a dynamic \textit{schemaless} data model that separates indexed string metadata (\textit{tags}) held in an inverted index (\textit{Time Series Index - TSI}) from numerical values compacted on disk by a specialized storage engine (\textit{Time-Structured Merge Tree - TSM}).
-    \item \textbf{Hybrid Relational Architecture (TimescaleDB):} Builds directly on the mature PostgreSQL kernel while transparently partitioning tables into chronological sub-tables (\textit{chunks}) unified under a virtual \textit{hypertable}. The query planner exploits \textit{chunk pruning} to inspect only the time partitions intersecting the query predicate.
+    \item \textbf{Hybrid Relational Architecture (TimescaleDB):} Builds directly on the mature PostgreSQL kernel while transparently partitioning tables into chronological sub-tables (\textit{chunks}) unified under a virtual \textit{hypertable}. The query planner exploits \textit{chunk pruning} to inspect only partitions intersecting the query predicate.
 \end{enumerate}
 
 \section{Architectural Analysis of the Evaluated Systems}
@@ -123,15 +125,15 @@ This time-based partitioning solves a well-known bottleneck of monolithic Postgr
 \subsubsection{Dynamic Exclusion via Chunk Pruning and Index Resolution}
 When planning a query constrained by a time predicate in its \texttt{WHERE} clause across a multi-chunk hypertable, the PostgreSQL query planner---augmented by TimescaleDB's optimization hooks---applies physical \textbf{Chunk Pruning} (also termed \textit{chunk exclusion})~\cite{timescaledb2018}. By inspecting temporal bounds in chunk metadata catalogs, the planner eliminates on the fly all chunks that do not intersect the requested time window, avoiding unnecessary disk and buffer scans of non-relevant historical partitions.
 
-To empirically evaluate physical chunk pruning, our hypertable was provisioned with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}. Across the 1M-measurement dataset (which spans 2~hours, 46~minutes, and 30~seconds), TimescaleDB transparently partitions the data into 6 distinct physical chunks (\texttt{\_hyper\_10\_10\_chunk} through \texttt{\_hyper\_10\_15\_chunk}). When executing the 1-hour window query \texttt{cpu-max-all-1}, query profiling via \texttt{EXPLAIN (ANALYZE, BUFFERS)} proves that the query planner prunes 4 out of the 6 physical chunks ($67\%$ physical exclusion), executing a \texttt{Parallel Append} over only the two intersecting chunks. This targeted partition scanning reads only \textbf{3,760~blocks} with zero post-scan tuple filtering, compared to \textbf{4,431~blocks} for vanilla PostgreSQL (even when equipped with an optimized B-Tree index on \texttt{time}). This architectural advantage reduces warm query latency to \textbf{10.96~ms} for TimescaleDB versus \textbf{20.20~ms} for vanilla PostgreSQL (a \textbf{1.8$\times$} speedup).
+To evaluate physical chunk pruning in a multi-partition setup, the hypertable was configured with \texttt{chunk\_time\_interval} set to 30~minutes. Across the 1M-measurement dataset (spanning 2~hours, 46~minutes, and 30~seconds), TimescaleDB transparently partitions data into 6 distinct physical chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). When executing the 1-hour window query \texttt{cpu-max-all-1}, query profiling via \texttt{EXPLAIN (ANALYZE, BUFFERS)} proves that the query planner prunes 4 out of the 6 physical chunks ($67\%$ physical exclusion), executing a \texttt{Parallel Append} over only the two intersecting chunks (\texttt{\_hyper\_14\_19} and \texttt{\_hyper\_14\_20}). This targeted partition scanning reads only \textbf{3,760~blocks} with zero post-scan tuple filtering, compared to \textbf{4,433~blocks} for vanilla PostgreSQL (even when equipped with an index on \texttt{time}). This architectural advantage reduces warm query latency to \textbf{10.96~ms} for TimescaleDB versus \textbf{20.20~ms} for vanilla PostgreSQL (a \textbf{1.8$\times$} speedup).
 
 \subsubsection{Local Indexing and Skip Scan Behavior}
-Unlike a conventional relational table backed by a single global B-Tree, every chunk in TimescaleDB maintains its own local indexes, which remain shallow and easily cached in RAM. In our schema, each chunk features an automatic local index on \texttt{time} complemented by the composite B-Tree index \texttt{(host, time DESC)}.
+Unlike monolithic tables backed by a single global B-Tree, each chunk in TimescaleDB maintains its own local indexes, which remain shallow and cached in RAM. In our schema, each chunk features an automatic local index on \texttt{time} complemented by a composite B-Tree on \texttt{host} and \texttt{time}.
 
-For latest-value queries per entity (\texttt{SELECT DISTINCT ON (host) ... ORDER BY host, time DESC}), execution plan inspection under \texttt{EXPLAIN (ANALYZE, BUFFERS)} formally confirms that TimescaleDB activates a \textbf{\texttt{Custom Scan (SkipScan)}} operator on each chunk child node. Rather than reading and deduplicating the entire million-row table as vanilla PostgreSQL must do (which performs an exhaustive sequential index scan reading $1\,000\,000$ tuples and touching $1\,007\,973$ buffer blocks), TimescaleDB's Skip Scan navigates directly from one distinct \texttt{host} prefix key to the next within each chunk's composite B-Tree index. This architectural short-circuit reduces buffer accesses by \textbf{37$\times$} (down to \textbf{26,927~blocks}), driving a \textbf{4.7$\times$} performance leap on \texttt{lastpoint} at 1M rows: \textbf{43.32~ms} for TimescaleDB versus \textbf{205.05~ms} for vanilla PostgreSQL.
+For latest-value queries per entity (\texttt{SELECT DISTINCT ON (host)}), execution plan inspection under \texttt{EXPLAIN (ANALYZE, BUFFERS)} formally confirms that TimescaleDB activates a \texttt{Custom Scan (SkipScan)} operator on each chunk child node. Rather than reading and deduplicating the entire million-row table as vanilla PostgreSQL must do (which performs an exhaustive sequential index scan reading $1\,000\,000$ tuples and touching $1\,007\,973$ buffer blocks), TimescaleDB's Skip Scan navigates directly from one distinct \texttt{host} prefix key to the next within each chunk's composite B-Tree index. This architectural short-circuit reduces buffer accesses by \textbf{37$\times$} (down to \textbf{26,927~blocks}), driving a \textbf{4.7$\times$} performance leap on \texttt{lastpoint} at 1M rows: \textbf{43.32~ms} for TimescaleDB versus \textbf{205.05~ms} for vanilla PostgreSQL.
 
 \subsubsection{Native Columnar Compression and Strategic SQL Advantage}
-Beyond partitioning, TimescaleDB~2.x features \textbf{native hybrid columnar compression}~\cite{timescaledb2018}. While recent chunks retain a row-oriented layout optimal for high-frequency inserts and point updates, older historical chunks can be asynchronously compressed into columnar segments grouped by series identifier (\texttt{segmentby = 'host'}) and ordered chronologically (\texttt{orderby = 'time DESC'}). Type-specific codecs (Gorilla for floating-point metrics, \textit{Delta-of-delta} with \textit{Simple-8b} for timestamps, and dictionary compression for strings) can achieve up to 90\% storage reduction according to literature benchmarks~\cite{timescaledb2018}. In our benchmark suite, measurements were conducted on uncompressed chunks to reflect real-time active ingestion and to allow direct, uninhibited point updates without decompression overhead (as in-place updates on compressed chunks in TimescaleDB require prior decompression or staged insertion).
+Beyond partitioning, TimescaleDB~2.x features \textbf{native hybrid columnar compression}~\cite{timescaledb2018}. While recent chunks retain a row-oriented layout optimal for high-frequency inserts and point updates, older historical chunks can be asynchronously compressed into columnar segments grouped by series identifier (\texttt{segmentby = 'host'}) and ordered chronologically (\texttt{orderby = 'time'}). Type-specific codecs (Gorilla for floating-point metrics, \textit{Delta-of-delta} with \textit{Simple-8b} for timestamps, and dictionary compression for strings) can achieve up to 90\% storage reduction according to literature benchmarks~\cite{timescaledb2018}. In our benchmark suite, measurements were conducted on uncompressed chunks to reflect real-time active ingestion and to allow direct, uninhibited point updates without decompression overhead (as in-place updates on compressed chunks in TimescaleDB require prior decompression or staged insertion).
 
 Finally, TimescaleDB's primary operational advantage lies in its \textbf{100\% native SQL compatibility}. It inherits full \textbf{ACID} transactional guarantees, MVCC concurrency control, continuous aggregates, and the ability to execute \textbf{native relational joins} between time-series metrics and static enterprise tables (customer registries, billing contracts, PostGIS layers). Moreover, its C-compiled \texttt{time\_bucket()} function provides an efficient grouping primitive that outperformed standard PostgreSQL \texttt{date\_trunc()} in our \texttt{double-groupby-all} tests at 1M rows (\textbf{78.70~ms} for TimescaleDB versus \textbf{199.11~ms} for vanilla PostgreSQL and \textbf{617.81~ms} for InfluxDB).
 
@@ -174,7 +176,7 @@ The four workload operations evaluated in our benchmark are directly adapted fro
 \begin{enumerate}
     \item \textbf{\texttt{lastpoint} (Live Meter Supervision):} Directly adapted from TSBS \texttt{lastpoint}, this query retrieves the latest recorded telemetry reading for every active smart meter across the entire network (\texttt{SELECT DISTINCT ON (host) ... ORDER BY host, time DESC}). In production, this query powers the central operations dashboard and customer portals, verifying sensor connectivity and displaying real-time meter readings.
     \item \textbf{\texttt{cpu-max-all-1} (Leak Alerting and Burst Detection):} Adapted from the TSBS \texttt{cpu-max-all-1} template (which originally queries a single device over an 8-hour window). Here, it is adapted across \textit{all} meters over a rolling 1-hour window to evaluate high-throughput peak detection across the full network. It identifies abnormal flow-rate surges indicative of pipe ruptures or unauthorized hydrant draws.
-    \item \textbf{\texttt{double-groupby-all} (Demand Balancing):} Adapted from the TSBS \texttt{double-groupby-all} template (originally aggregating by host and 1-hour bucket). Here, it aggregates the average flow rate per 1-minute time bucket (\texttt{time\_bucket} / \texttt{aggregateWindow}) and per geographic sector (\texttt{region}), simulating hydraulic pressure regulation and municipal demand forecasting across Brussels municipalities.
+    \item \textbf{Rollup (\texttt{double-groupby-all}):} Adapted from the TSBS \texttt{double-groupby-all} template (originally aggregating by host and 1-hour bucket). Here, it aggregates the average flow rate per 1-minute time bucket (\texttt{time\_bucket} / \texttt{aggregateWindow}) and per geographic sector (\texttt{region}), simulating hydraulic pressure regulation and demand forecasting across Brussels municipalities.
     \item \textbf{\texttt{update-single} (Retroactive Meter Calibration and Data Regularization):} An essential operational mutation custom-designed to complement the read-only TSBS suite. It executes a targeted point update (\texttt{UPDATE}) addressing a specific meter and timestamp. In regulated utility environments subject to strict billing audits, this procedure is required to retroactively correct anomalous readings caused by sensor calibration drift or transmission errors.
 \end{enumerate}
 
@@ -199,7 +201,7 @@ Each workload operation is executed $n = 6$ consecutive times according to a sta
 \begin{enumerate}
     \item The first execution (\textit{cold cache / connection warmup}) is systematically discarded.
     \item The subsequent 5 executions (\textit{warm cache}) are timed with microsecond precision using Python's high-resolution monotonic timer (\texttt{time.perf\_counter()}).
-    \item The arithmetic mean and sample standard deviation ($\mu \pm \sigma$) are computed across the warm executions and reported in Table~\ref{tab:benchmark_results}.
+    \item The arithmetic mean and standard deviation ($\mu \pm \sigma$) are computed across the warm executions and reported in Table~\ref{tab:benchmark_results}.
 \end{enumerate}
 
 \subsection{Hardware Isolation and Docker Resource Quotas}
@@ -229,13 +231,13 @@ The clean direct benchmark experiments across the four calibrated scale factors 
 
     \item \textbf{Physical Chunk Pruning on \texttt{cpu-max-all-1} (1M Rows):}
     \begin{itemize}
-        \item \textbf{Measurements:} TimescaleDB executes in \textbf{10.96~$\pm$~0.25~ms}, outperforming vanilla PostgreSQL at \textbf{20.20~$\pm$~0.17~ms} (a \textbf{1.8$\times$} speedup) and InfluxDB at \textbf{109.77~$\pm$~3.78~ms}.
-        \item \textbf{Empirical Proof of Chunk Pruning:} Configured with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}, the 1M dataset ($2\text{h } 46\text{m } 30\text{s}$) is partitioned into 6 distinct chunks. For the 1-hour query window, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that the planner prunes 4 out of 6 chunks (\textbf{67\% physical exclusion}), executing a \texttt{Parallel Append} across only the two active chunks and reading \textbf{3,760~blocks}, versus \textbf{4,431~blocks} for vanilla PostgreSQL's index scan.
+        \item \textbf{Measurements:} TimescaleDB executes in \textbf{10.96} $\pm$ \textbf{0.25~ms}, outperforming vanilla PostgreSQL (\textbf{20.20} $\pm$ \textbf{0.17~ms}, a \textbf{1.8$\times$} speedup) and InfluxDB (\textbf{109.77} $\pm$ \textbf{3.78~ms}).
+        \item \textbf{Empirical Proof of Chunk Pruning:} Configured with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}, the 1M dataset ($2\text{h } 46\text{m } 30\text{s}$) is partitioned into 6 distinct chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). For the 1-hour query window, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that the planner prunes 4 out of 6 chunks (\textbf{67\% physical exclusion}), executing a \texttt{Parallel Append} across only the two active chunks and reading \textbf{3,760~blocks}, versus \textbf{4,433~blocks} for vanilla PostgreSQL's index scan.
     \end{itemize}
 
     \item \textbf{Point Update Performance (\texttt{update-single}):}
     \begin{itemize}
-        \item \textbf{Measurements:} Direct socket execution reveals true sub-2ms kernel latency: \textbf{1.55~$\pm$~0.25~ms} for PostgreSQL and \textbf{1.63~$\pm$~0.08~ms} for TimescaleDB, demonstrating ideal $O(1)$ index stability from 1K to 1M rows. InfluxDB point writes over HTTP average \textbf{53.66~$\pm$~4.88~ms} due to HTTP network round-trip.
+        \item \textbf{Measurements:} Direct socket execution reveals true sub-2ms kernel latency: \textbf{1.55} $\pm$ \textbf{0.25~ms} for PostgreSQL and \textbf{1.63} $\pm$ \textbf{0.08~ms} for TimescaleDB, demonstrating ideal $O(1)$ index stability from 1K to 1M rows. InfluxDB point writes over HTTP average \textbf{53.66} $\pm$ \textbf{4.88~ms} due to HTTP network round-trip.
         \item \textbf{Operational Caveat on Columnar Compression:} Updates were executed on uncompressed active row chunks. In production, updating compressed columnar chunks requires prior decompression or staged insertion.
     \end{itemize}
 
@@ -245,12 +247,12 @@ The clean direct benchmark experiments across the four calibrated scale factors 
     \end{itemize}
 \end{enumerate}
 
-\subsection{Summary Table of Execution Times (Mean Latency $\pm$ Std in ms)}
+\subsection{\texorpdfstring{Summary Table of Execution Times (Mean Latency $\pm$ Std in ms)}{Summary Table of Execution Times (Mean Latency +/- Std in ms)}}
 
 \begin{table}[htbp]
 \centering
 \small
-\setlength{\tabcolsep}{6pt}
+\setlength{\tabcolsep}{4.5pt}
 \begin{tabular}{llrrrr}
 \toprule
 \textbf{Operation} & \textbf{Database Engine} & \textbf{1K} & \textbf{10K} & \textbf{100K} & \textbf{1M} \\
@@ -315,7 +317,7 @@ The comparative benchmark conducted in this project---executed under strict hard
 
 \begin{itemize}
     \item \textbf{Performance Profile of Vanilla PostgreSQL~16:} General-purpose PostgreSQL proves remarkably efficient at small to medium scales (1K to 100K rows) and achieves sub-2ms latency on indexed single-row mutations (\texttt{update-single} at \textbf{1.55~$\pm$~0.25~ms} at 1M). When equipped with an index on \texttt{time}, its parallel index scan executes \texttt{cpu-max-all-1} at 1M in \textbf{20.20~$\pm$~0.17~ms}. However, it encounters a scaling bottleneck on latest-value retrieval (\texttt{lastpoint}), jumping to \textbf{205.05~$\pm$~5.66~ms} at 1M rows because it must scan all $1\,000\,000$ index entries sequentially (touching over 1,000,000 buffer blocks) in the absence of Skip Scan optimization. It also incurs higher latency on grouped rollups (\textbf{199.11~$\pm$~1.38~ms} on \texttt{double-groupby-all}).
-    \item \textbf{Analytical Strengths of TimescaleDB~2.x:} Built as an extension to PostgreSQL, TimescaleDB delivers substantial performance advantages across analytical and operational queries. It dominates \texttt{lastpoint} at 1M rows (\textbf{43.32~$\pm$~0.81~ms}, a \textbf{4.7$\times$} speedup over vanilla PostgreSQL and \textbf{3.2$\times$} over InfluxDB) by leveraging native \texttt{Custom Scan (SkipScan)}. On \texttt{cpu-max-all-1}, physical \textit{Chunk Pruning} over 30-minute chunks eliminates 4 out of 6 chunks ($67\%$ partition exclusion), executing in \textbf{10.96~$\pm$~0.25~ms} (a \textbf{1.8$\times$} speedup over vanilla PostgreSQL). It also leads on spatio-temporal rollups (\textbf{78.70~$\pm$~1.76~ms} at 1M on \texttt{double-groupby-all}) through C-compiled \texttt{time\_bucket()}. Furthermore, TimescaleDB achieved the highest ingestion rate during data loading ($\sim 93\,160$~rows/s vs. $\sim 87\,410$ for PostgreSQL and $\sim 44\,020$ for InfluxDB). Crucially, these gains come with zero compromise on ACID transactions, standard SQL expressiveness, or native joins with relational business tables.
+    \item \textbf{Analytical Strengths of TimescaleDB~2.x:} Built as an extension to PostgreSQL, TimescaleDB delivers substantial performance advantages across analytical and operational queries. It dominates \texttt{lastpoint} at 1M rows (\textbf{43.32} $\pm$ \textbf{0.81~ms}, a \textbf{4.7$\times$} speedup over vanilla PostgreSQL and \textbf{3.2$\times$} over InfluxDB) via native \texttt{Custom Scan (SkipScan)}. On \texttt{cpu-max-all-1}, physical \textit{Chunk Pruning} over 30-minute chunks eliminates 4 out of 6 chunks ($67\%$ partition exclusion), executing in \textbf{10.96} $\pm$ \textbf{0.25~ms} (a \textbf{1.8$\times$} speedup over vanilla PostgreSQL). It also leads on spatio-temporal rollups (\textbf{78.70} $\pm$ \textbf{1.76~ms} at 1M on \texttt{double-groupby-all}) through C-compiled \texttt{time\_bucket()}. Furthermore, TimescaleDB achieved the highest ingestion rate during data loading ($\sim 93\,160$~rows/s vs. $\sim 87\,410$ for PostgreSQL and $\sim 44\,020$ for InfluxDB). Crucially, these gains come with zero compromise on ACID transactions, standard SQL expressiveness, or native joins with relational business tables.
     \item \textbf{Trade-offs of InfluxDB~2.7 and Flux Engine:} Powered by its TSM storage engine and TSI inverted index, InfluxDB offers a flexible schemaless ingestion model via Line Protocol and instantaneous shard-level bucket purges, while maintaining consistent responsiveness on indexed point lookups. However, its Flux query runtime exhibits a major processing bottleneck on multidimensional grouped aggregations (\textbf{617.81~$\pm$~27.31~ms} at 1M and \textbf{527.56~$\pm$~67.97~ms} at 100K on \texttt{double-groupby-all}, representing a \textbf{7.8$\times$} degradation vs. TimescaleDB), demonstrating the current computational limits of interpreted stream-processing pipelines compared to mature SQL optimizers.
 \end{itemize}
 
@@ -325,8 +327,8 @@ To translate these empirical findings into actionable architectural guidelines, 
 \begin{table}[htbp]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{5pt}
-\begin{tabular}{p{2.3cm}p{4.2cm}p{4.0cm}p{3.6cm}}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{3.6cm}}
 \toprule
 \textbf{Decision Criterion} & \textbf{TimescaleDB 2.x} & \textbf{InfluxDB 2.7} & \textbf{Vanilla PostgreSQL 16} \\
 \midrule

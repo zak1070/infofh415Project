@@ -6,25 +6,25 @@ Analyse SQL Profiling : PostgreSQL vs TimescaleDB (cpu-max-all-1 & lastpoint)
 Configuration de l'hypertable :
 - `chunk_time_interval => INTERVAL '30 minutes'`
 - Le dataset 1M (00:00:00 à 02:46:30) est découpé physiquement en 6 chunks :
-  * _hyper_10_10_chunk [00:00, 00:30)
-  * _hyper_10_11_chunk [00:30, 01:00)
-  * _hyper_10_12_chunk [01:00, 01:30)
-  * _hyper_10_13_chunk [01:30, 02:00)
-  * _hyper_10_14_chunk [02:00, 02:30)
-  * _hyper_10_15_chunk [02:30, 03:00)
+  * _hyper_14_19_chunk [00:00, 00:30)
+  * _hyper_14_20_chunk [00:30, 01:00)
+  * _hyper_14_21_chunk [01:00, 01:30)
+  * _hyper_14_22_chunk [01:30, 02:00)
+  * _hyper_14_23_chunk [02:00, 02:30)
+  * _hyper_14_24_chunk [02:30, 03:00)
 
 Requête testée (1 heure : 00:00:00 -> 01:00:00) :
 SELECT MAX(usage_user) FROM cpu WHERE time >= '2026-01-01 00:00:00+00' AND time < '2026-01-01 01:00:00+00';
 
 Plan d'exécution TimescaleDB :
-- Opérateur : `Parallel Append` ciblant UNIQUEMENT `_hyper_10_10_chunk` et `_hyper_10_11_chunk`.
-- **Chunk Pruning effectif :** 4 chunks sur 6 (les chunks 12, 13, 14 et 15) sont totalement exclus du plan d'exécution sans aucune lecture disque.
+- Opérateur : `Parallel Append` ciblant UNIQUEMENT `_hyper_14_19_chunk` et `_hyper_14_20_chunk`.
+- **Chunk Pruning effectif :** 4 chunks sur 6 (les chunks 21, 22, 23 et 24) sont totalement exclus du plan d'exécution sans aucune lecture disque.
 - Buffers lus : `Buffers: shared hit=3760` (1 880 blocs par chunk actif).
 - Temps d'exécution : **10.96 ms** (moyenne) / 21.2 ms (plan analysé).
 
 Comparaison avec PostgreSQL vanille (avec index idx_cpu_time sur time DESC) :
 - Opérateur : `Parallel Index Scan using idx_cpu_time on cpu`
-- Buffers lus : `Buffers: shared hit=4070 read=361` -> **4 431 blocs** au total.
+- Buffers lus : `Buffers: shared hit=4072 read=361` -> **4 433 blocs** au total.
 - Temps d'exécution : **20.20 ms** (moyenne).
 -> TimescaleDB lit ~15% de blocs en moins grâce au partitionnement physique et s'exécute en 10.96 ms contre 20.20 ms pour PostgreSQL (gain de 1.8x).
 
@@ -35,7 +35,7 @@ SELECT DISTINCT ON (host) time, host, usage_user FROM cpu ORDER BY host, time DE
 
 Plan d'exécution TimescaleDB :
 - Opérateur principal : `Unique -> Merge Append`
-- Scans enfants : `Custom Scan (SkipScan)` sur CHAQUE chunk individuel (_hyper_10_10_chunk à _hyper_10_15_chunk).
+- Scans enfants : `Custom Scan (SkipScan)` sur CHAQUE chunk individuel (_hyper_14_19_chunk à _hyper_14_24_chunk).
 - Comportement : TimescaleDB saute directement d'une clé `host` à la suivante dans l'index B-Tree sans scanner les lignes intermédiaires.
 - Buffers lus : `Buffers: shared hit=26927`
 - Temps d'exécution : **43.32 ms** (moyenne).
