@@ -75,33 +75,37 @@ To meet these demands, two competing architectural paradigms have emerged:
 
 \section{Architectural Analysis of the Evaluated Systems}
 
+We examine in this section the internal storage, indexing, query execution, update semantics, and data-lifecycle mechanisms of the three evaluated engines: \textbf{InfluxDB~2.7}, \textbf{TimescaleDB~2.x} (deployed on PostgreSQL~16), and \textbf{PostgreSQL~16} as the relational baseline.
+
 \subsection{InfluxDB 2.7}
 
-InfluxDB~2.7 represents the archetype of native NoSQL Time Series Databases (TSDBs), purpose-built from the ground up to ingest massive streams of timestamped events without relying on a general-purpose relational engine~\cite{influxdb2023}. Its internal architecture is built around two core components dedicated respectively to physical storage and metadata indexing: the \textbf{TSM} (\textit{Time-Structured Merge Tree}) storage engine and the \textbf{TSI} (\textit{Time Series Index}) inverted index.
+InfluxDB~2.7 represents the archetype of native NoSQL Time Series Databases (TSDBs), purpose-built to ingest high-frequency streams of timestamped observations without relying on a general-purpose relational kernel~\cite{influxdb2023}. In our testbed, it is deployed from the official \texttt{influxdb:2.7} container image. Its internal architecture centers on two specialized subsystems: the \textbf{TSM} (\textit{Time-Structured Merge Tree}) storage engine and the \textbf{TSI} (\textit{Time Series Index}) inverted index.
 
 \subsubsection{Internal Architecture: TSM Engine and TSI Inverted Index}
-The \textbf{TSM} storage engine is a specialization of \textit{Log-Structured Merge-Trees} (LSM-Trees) optimized for temporal locality and columnar compression~\cite{influxdb2023}. The write lifecycle follows a three-stage pipeline:
+The \textbf{TSM} storage engine specializes the \textit{Log-Structured Merge-Tree} (LSM-Tree) design for append-mostly temporal workloads and columnar compression~\cite{influxdb2023}. Incoming writes traverse a three-stage lifecycle:
 \begin{enumerate}
-    \item \textbf{Write-Ahead Log (WAL) and In-Memory Cache:} Every ingested data point is first appended sequentially to an on-disk WAL file to ensure durability in the event of a crash, and simultaneously inserted into an \textit{In-Memory Cache}. This mechanism transforms potentially scattered incoming writes into strictly sequential disk operations, sustaining very high ingestion throughput.
-    \item \textbf{Flush to Immutable TSM Files:} Once the in-memory cache reaches a size or age threshold, its contents are sorted by series key and timestamp, then flushed to disk as immutable TSM files. Within these files, data is organized into homogeneous columnar blocks grouped by series, enabling specialized compression algorithms: \textit{delta-of-delta} encoding followed by \textit{Simple8b} for regular timestamps, Gorilla-style XOR compression for floating-point values, \textit{Run-Length Encoding} (RLE) for constant integers or booleans, and Snappy for strings.
-    \item \textbf{Background Compaction:} Asynchronous background processes progressively merge TSM files across levels to consolidate fragmented series, eliminate duplicates, and bound the number of files scanned during analytical reads.
+    \item \textbf{Write-Ahead Log (WAL) and In-Memory Cache:} Every incoming data point is first appended sequentially to an on-disk WAL segment for crash durability and simultaneously inserted into an in-memory cache. This converts potentially out-of-order writes into sequential disk I/O, sustaining stable write throughput.
+    \item \textbf{Flush to Immutable TSM Files:} Once the cache exceeds its size or age threshold, entries are sorted by series key and timestamp, then flushed to disk as immutable TSM files. Within these files, values are stored in homogeneous columnar blocks grouped by series, allowing type-specific encodings~\cite{influxdb2023}: \textit{delta} encoding followed by \textit{Simple8b} or \textit{Run-Length Encoding} (RLE) for timestamps, Gorilla-style XOR compression for floating-point metrics, delta + zigzag + Simple8b (or RLE) for integers, \textit{bit-packing} for booleans, and Snappy compression for strings.
+    \item \textbf{Background Compaction:} Asynchronous compaction jobs merge TSM files across levels to consolidate series fragments, resolve overwritten timestamps, and bound the number of files inspected during read queries.
 \end{enumerate}
 
-To rapidly locate relevant series when evaluating multidimensional filter predicates, InfluxDB~2.7 relies on the \textbf{TSI} (\textit{Time Series Index})~\cite{influxdb2023}. In a TSDB engine, a \textit{series} is uniquely identified by the combination of a \textit{measurement}, its set of \textit{tags}, and a \textit{field key}. When the number of distinct combinations---known as \textbf{series cardinality}---reaches hundreds of thousands or millions of entries, an exclusively RAM-resident index rapidly exhausts available memory. The TSI overcomes this bottleneck by maintaining a hybrid inverted index that combines in-memory data structures with on-disk \textit{memory-mapped files}. This design resolves tag-based filters (such as \texttt{host} or \texttt{region}) in near-constant time while bounding memory consumption under strict resource quotas (such as our 4.0~GB RAM limit).
+To resolve multidimensional tag filters efficiently, InfluxDB~2.7 employs the \textbf{TSI} (\textit{Time Series Index})~\cite{influxdb2023}. A \textit{series} is uniquely identified by the tuple $(\text{measurement}, \text{tag set}, \text{field key})$. When the number of distinct series---\textbf{series cardinality}---grows into the hundreds of thousands or millions, a purely RAM-resident index rapidly exhausts memory. The TSI mitigates this limit via a hybrid inverted index combining in-memory structures with on-disk \textit{memory-mapped files}, enabling fast resolution of tag predicates (such as \texttt{hostname} or \texttt{region}) within our 4.0~GB container RAM budget.
 
-\subsubsection{\textit{Schemaless} Modeling, Line Protocol, and Retention Policies}
-Unlike relational DBMSs that enforce a rigid upfront schema definition (strict \textit{schema-on-write}), InfluxDB adopts a dynamic \textbf{\textit{schemaless}} modeling approach~\cite{influxdb2023}. Measurements, \textit{tags} (indexed metadata always stored as strings), and \textit{fields} (unindexed numerical or text values carrying the actual physical metric) are discovered and created on the fly upon ingestion. Data ingestion uses a lightweight text-based format called \textbf{Line Protocol (LP)}, which strictly adheres to the following syntax:
+\subsubsection{\textit{Schemaless} Modeling, Line Protocol, Write Semantics, and Retention}
+Unlike relational DBMSs that enforce an upfront \textit{schema-on-write} definition, InfluxDB uses a dynamic \textbf{\textit{schemaless}} model~\cite{influxdb2023}: measurements, \textit{tags} (indexed string metadata), and \textit{fields} (unindexed metric values) are created on the fly during ingestion. Writes use a compact text-based wire format called \textbf{Line Protocol (LP)}. A simplified excerpt matching our TSBS dataset (where full records carry 10 tags including \texttt{datacenter}, \texttt{rack}, \texttt{os}, and \texttt{arch}) is shown below:
 
 \begin{lstlisting}[basicstyle=\ttfamily\small, breaklines=true, frame=single]
 <measurement>[,<tag_key>=<tag_val>...] <field_key>=<field_val>[,...] [<timestamp>]
-# Ingestion example (TSBS / smart metering format):
-cpu,host=host_0,region=eu-central-1 usage_user=12.45 1767225600000000000
+# Simplified TSBS Line Protocol example (full lines contain 10 tags):
+cpu,hostname=host_0,region=eu-west-1 usage_user=58i 1767225600000000000
 \end{lstlisting}
 
-This format eliminates the syntactic overhead of verbose serialized formats (such as JSON or XML) and facilitates high-throughput HTTP batching. Furthermore, data lifecycle management in version~2.7 relies on \textbf{\textit{Buckets}}, which unify the logical storage namespace and \textbf{Retention Policies}. Physically, a bucket is partitioned into disjoint time intervals called \textit{Shard Groups}. When a time shard exceeds its configured retention duration, InfluxDB performs automated purging by simply deleting the expired partition files at the filesystem level. This instantaneous operation completely avoids compaction overhead, tombstone generation, or expensive \texttt{VACUUM} cycles that traditionally penalize relational engines during bulk deletions.
+Crucially, InfluxDB~2.7 provides \textbf{no SQL-style \texttt{UPDATE} statement}. Point modification follows an \textit{upsert-by-overwrite} semantic~\cite{influxdb2023}: writing a new point with the exact same measurement, full tag set, field key, and nanosecond timestamp supersedes the previous value during reads and subsequent TSM compaction. If even a single tag differs or is omitted, InfluxDB creates a brand-new series instead of modifying the target point. Our \texttt{update-single} benchmark explicitly accounts for this semantic by pre-fetching all 10 tags of \texttt{host\_0} before issuing the replacement write.
 
-\subsubsection{Flux Query Language versus InfluxQL and Observed Architectural Bottlenecks}
-Historically, InfluxDB~1.x offered \textbf{InfluxQL}, a SQL-like query language providing a gentle learning curve but limited expressiveness for complex transformations, cross-measurement joins, or advanced analytical pipelines. With the 2.x release branch, InfluxData introduced \textbf{Flux} as its native query and data-processing language~\cite{influxdb2023}. Flux is a declarative, functional, data-flow-oriented language built around the \textit{pipe-forward} operator (\texttt{|>}) to chain sequential transformations:
+For data lifecycle management, version~2.7 unifies logical namespaces and \textbf{Retention Policies} inside \textbf{\textit{Buckets}}~\cite{influxdb2023}. Physically, each bucket is partitioned into disjoint temporal \textit{Shard Groups}. Once a shard group ages past its retention period, InfluxDB purges it by deleting the underlying partition files at the filesystem level, avoiding compaction overhead, row-level tombstones, and \texttt{VACUUM} cycles.
+
+\subsubsection{Flux Query Language versus InfluxQL and Observed Trade-offs}
+InfluxDB~1.x relied on \textbf{InfluxQL}, a SQL-like language that is concise for basic metric aggregations but limited for multi-step transformations and cross-measurement joins. In version~2.x, InfluxData introduced \textbf{Flux}~\cite{influxdb2023}, a declarative, functional, data-flow language chaining transformations via the \textit{pipe-forward} operator (\texttt{|>}). Below is the exact Flux query evaluated for \texttt{double-groupby-all}:
 
 \begin{lstlisting}[basicstyle=\ttfamily\small, breaklines=true, frame=single]
 from(bucket: "devops")
@@ -111,31 +115,91 @@ from(bucket: "devops")
   |> aggregateWindow(every: 1m, fn: mean)
 \end{lstlisting}
 
-While Flux significantly expands expressiveness compared to InfluxQL, our experimental results (Table~\ref{tab:benchmark_results} and Figure~\ref{fig:double_groupby}) expose a \textbf{processing trade-off} in InfluxDB~2.7. On the analytical query \texttt{double-groupby-all} (executed across an identical 1-hour window returning 540 aggregated points), InfluxDB executes in \textbf{124.73~ms} at 1M rows, compared to \textbf{31.35~ms} for TimescaleDB (a \textbf{4.0$\times$} performance gap) and \textbf{78.93~ms} for PostgreSQL. This behavior stems from Flux's execution engine: unlike a mature SQL query optimizer equipped with cost-based planning and compiled vectorized operators, the Flux runtime sequentially interprets streams of intermediate tables in memory. Grouping multi-series streams prior to windowing leads to repeated memory allocations and stream reassembly overhead.
+Although Flux includes a rule-based planner capable of pushing simple predicates and single-series aggregations down to the TSM storage layer, our measurements at 1M rows (Table~\ref{tab:benchmark_results} and Figure~\ref{fig:double_groupby}) expose a pronounced latency gap. On \texttt{double-groupby-all} (1-hour window returning 540 aggregated points across 60 minutes and 9 regions), InfluxDB averages \textbf{124.73~ms}, compared to \textbf{31.35~ms} for TimescaleDB (\textbf{4.0$\times$} slower) and \textbf{78.93~ms} for PostgreSQL. Two factors explain this behavior:
+\begin{enumerate}
+    \item \textbf{Baseline API and Client Overhead:} Across all scales from 1K to 1M rows, InfluxDB operations exhibit a baseline latency of roughly \textbf{40--48~ms} (e.g., \textbf{47.69~ms} for \texttt{update-single} and \textbf{42.35~ms} for \texttt{cpu-max-all-1} at 1M rows, dipping to \textbf{40.37~ms} at 100K). This floor is likely driven by HTTP~v2 request handling, Python client round-trip overhead, and synchronous-write acknowledgement (for \texttt{update-single}), although it was not isolated separately via a trivial endpoint probe.
+    \item \textbf{Multi-Series Stream Reassembly:} Beyond this baseline, the remaining latency growth between 10K (\textbf{53.17~ms}) and 1M (\textbf{124.73~ms}) likely stems from regrouping 1,000 individual host streams by \texttt{region} in memory prior to executing \texttt{aggregateWindow()}, where storage-layer pushdown is more limited than in a cost-based SQL executor.
+\end{enumerate}
 
 \subsection{TimescaleDB 2.x (on PostgreSQL 16)}
 
-In contrast to InfluxDB's standalone architecture, \textbf{TimescaleDB} adopts a hybrid relational approach by integrating directly as a native extension inside the \textbf{PostgreSQL~16} kernel~\cite{timescaledb2018}. This design allows it to introduce time-series-specific storage structures and query optimizations while preserving the full reliability, transactional guarantees, and ecosystem of a mature relational DBMS.
+In contrast to InfluxDB's standalone architecture, \textbf{TimescaleDB} adopts a hybrid relational approach by integrating directly as a native extension into the \textbf{PostgreSQL~16} kernel~\cite{timescaledb2018,timescaledb2024docs}. In our testbed, it is deployed via the \texttt{timescale/timescaledb:latest-pg16} image (TimescaleDB~2.x; exact patch version retrievable via \texttt{SELECT extversion FROM pg\_extension WHERE extname = 'timescaledb'}). This architecture introduces time-series storage structures and planner hooks while retaining PostgreSQL's transactional engine and ecosystem.
 
-\subsubsection{Hypertable Abstraction and Automatic Chunk Partitioning}
-The core abstraction in TimescaleDB is the \textbf{Hypertable}~\cite{timescaledb2018}. To developers and client applications, a hypertable appears as a single standard relational table queried using regular SQL (created via \texttt{SELECT create\_hypertable('cpu', 'time')}). Under the hood, TimescaleDB automatically and transparently partitions this logical table into a collection of physical PostgreSQL child tables called \textbf{Chunks}, each covering a disjoint time interval governed by the \texttt{chunk\_time\_interval} parameter (7~days by default, and tunable to hourly or daily intervals depending on ingestion rates).
+\subsubsection{Hypertable Abstraction, Automatic Chunking, and Retention}
+TimescaleDB's central abstraction is the \textbf{Hypertable}~\cite{timescaledb2018}. To client applications, a hypertable appears as a single relational table queried with standard PostgreSQL SQL. Physically, TimescaleDB automatically partitions rows into disjoint PostgreSQL child tables called \textbf{Chunks}, bounded by the \texttt{chunk\_time\_interval} parameter (7~days by default, configured to 30~minutes in our schema via \texttt{create\_hypertable('cpu', 'time', chunk\_time\_interval => INTERVAL '30 minutes')}).
 
-This time-based partitioning solves a well-known bottleneck of monolithic PostgreSQL tables: when a standard table grows to tens of millions of rows, its global B-Tree indexes exceed available RAM (\texttt{shared\_buffers}), triggering constant page faults and a severe drop in write throughput. With hypertables, only the chunk corresponding to the active time window receives incoming writes; its bounded footprint ensures that recent data and local indexes remain resident in memory.
+Automatic time-based chunking addresses a classic scaling bottleneck of monolithic PostgreSQL tables: as a single table grows to tens of millions of rows, its global B-Tree indexes outgrow PostgreSQL's \texttt{shared\_buffers} pool and eventually the operating system page cache (bounded by our 4.0~GB container RAM limit), causing random disk I/O and write degradation. With hypertables, active ingestion targets only the latest chunk, keeping its working set and local indexes resident in memory. While PostgreSQL~16 natively supports declarative range partitioning (\texttt{PARTITION BY RANGE (time)}), TimescaleDB's operational advantage lies in automating chunk creation, metadata management, and lifecycle rules.
 
-\subsubsection{Dynamic Exclusion via Chunk Pruning and Index Resolution}
-When planning a query constrained by a time predicate in its \texttt{WHERE} clause across a multi-chunk hypertable, the PostgreSQL query planner---augmented by TimescaleDB's optimization hooks---applies physical \textbf{Chunk Pruning} (also termed \textit{chunk exclusion})~\cite{timescaledb2018}. By inspecting temporal bounds in chunk metadata catalogs, the planner eliminates on the fly all chunks that do not intersect the requested time window, avoiding unnecessary disk and buffer scans of non-relevant historical partitions.
+For data retention, TimescaleDB provides \texttt{drop\_chunks()} and automated policies (\texttt{add\_retention\_policy()})~\cite{timescaledb2024docs}. Expired chunks are removed via partition-level \texttt{DROP TABLE} operations, reclaiming disk space immediately without row-level \texttt{DELETE} tombstones or \texttt{VACUUM} overhead---matching the efficiency of InfluxDB's shard-group purging.
 
-To evaluate physical chunk pruning in a multi-partition setup, the hypertable was configured with \texttt{chunk\_time\_interval} set to 30~minutes. Across the 1M-measurement dataset (spanning 2~hours, 46~minutes, and 30~seconds), TimescaleDB transparently partitions data into 6 distinct physical chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). When executing the 1-hour window query \texttt{cpu-max-all-1}, query profiling via \texttt{EXPLAIN (ANALYZE, BUFFERS)} proves that the query planner prunes 4 out of the 6 physical chunks ($67\%$ physical exclusion), executing a \texttt{Parallel Append} over only the two intersecting chunks (\texttt{\_hyper\_14\_19} and \texttt{\_hyper\_14\_20}). This targeted partition scanning reads only \textbf{3,760~blocks} with zero post-scan tuple filtering, compared to \textbf{4,433~blocks} for vanilla PostgreSQL (even when equipped with an index on \texttt{time}). This architectural advantage reduces warm query latency to \textbf{12.00~ms} for TimescaleDB versus \textbf{21.58~ms} for vanilla PostgreSQL (a \textbf{1.8$\times$} speedup).
+\subsubsection{Dynamic Exclusion via Chunk Pruning}
+When evaluating a query with a time-range predicate in its \texttt{WHERE} clause, TimescaleDB's planner hooks apply physical \textbf{Chunk Pruning} (\textit{chunk exclusion})~\cite{timescaledb2018}: chunks whose temporal bounds do not intersect the predicate are excluded before execution.
+
+In our 1M-row dataset (spanning 2~hours, 46~minutes, and 30~seconds), the 30-minute interval produces 6 physical chunks (\texttt{\_hyper\_14\_19\_chunk} through \texttt{\_hyper\_14\_24\_chunk}). On the 1-hour query \texttt{cpu-max-all-1}, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that TimescaleDB prunes 4 of the 6 chunks (\textbf{67\% physical exclusion}) and executes a \texttt{Parallel Append} over only the two intersecting chunks (\texttt{\_hyper\_14\_19\_chunk} and \texttt{\_hyper\_14\_20\_chunk}). Because the 1-hour query window aligns exactly with two complete 30-minute chunks (a best-case boundary alignment), the planner selects a \texttt{Parallel Seq Scan} on each active chunk rather than traversing a B-Tree index, recording \textbf{3,760~buffer accesses} (1,880 per chunk, all served from shared buffers) with zero post-scan tuple filtering, versus \textbf{4,433~buffer accesses} (4,072 shared buffer hits and 361 reads outside \texttt{shared\_buffers}, possibly served from the OS page cache) for vanilla PostgreSQL's \texttt{Parallel Index Scan} on \texttt{idx\_cpu\_time}.
+
+In our warm direct-socket benchmark, average latency drops to \textbf{12.00~ms} for TimescaleDB versus \textbf{21.58~ms} for PostgreSQL (a \textbf{1.8$\times$} speedup). However, in the standalone \texttt{EXPLAIN (ANALYZE, BUFFERS)} capture, PostgreSQL recorded \textbf{15.31~ms} execution time (0.50~ms planning, 2 parallel workers) versus \textbf{17.61~ms} for TimescaleDB (2.87~ms multi-chunk planning, 1 parallel worker). This inversion between the isolated diagnostic plan and the 5-run warm benchmark mean is not fully explained without repeated \texttt{EXPLAIN ANALYZE} runs, and may reflect differences in worker launch count, \texttt{EXPLAIN} instrumentation overhead, or container buffer settings.
 
 \subsubsection{Local Indexing and Skip Scan Behavior}
-Unlike monolithic tables backed by a single global B-Tree, each chunk in TimescaleDB maintains its own local indexes, which remain shallow and cached in RAM. In our schema, each chunk features an automatic local index on \texttt{time} complemented by a composite B-Tree on \texttt{host} and \texttt{time}.
+Every chunk in TimescaleDB maintains its own shallow local indexes. In our schema, each chunk combines an automatic local index on \texttt{time} with the explicit composite B-Tree index \texttt{(host, time DESC)}.
 
-For latest-value queries per entity (\texttt{SELECT DISTINCT ON (host)}), execution plan inspection under \texttt{EXPLAIN (ANALYZE, BUFFERS)} formally confirms that TimescaleDB activates a \texttt{Custom Scan (SkipScan)} operator on each chunk child node. Rather than reading and deduplicating the entire million-row table as vanilla PostgreSQL must do (which performs an exhaustive sequential index scan reading $1\,000\,000$ tuples and touching $1\,007\,973$ buffer blocks), TimescaleDB's Skip Scan navigates directly from one distinct \texttt{host} prefix key to the next within each chunk's composite B-Tree index. This architectural short-circuit reduces buffer accesses by \textbf{37$\times$} (down to \textbf{26,927~blocks}), driving a \textbf{5.0$\times$} performance leap on \texttt{lastpoint} at 1M rows: \textbf{43.18~ms} for TimescaleDB versus \textbf{217.08~ms} for vanilla PostgreSQL.
+For latest-value queries per entity (\texttt{SELECT DISTINCT ON (host) ... ORDER BY host, time DESC}), \texttt{EXPLAIN (ANALYZE, BUFFERS)} formally confirms that TimescaleDB injects a \texttt{Custom Scan (SkipScan)} node over each chunk's composite index~\cite{timescaledb2024docs}. Instead of scanning all 1,000,000 index entries sequentially as vanilla PostgreSQL must do (incurring \textbf{1,007,973~buffer accesses}: 1,000,000 shared buffer hits and 7,973 reads outside \texttt{shared\_buffers}), \texttt{SkipScan} jumps directly from one distinct \texttt{host} prefix key to the next, retrieving only the highest timestamp per host per chunk. This reduces buffer accesses by \textbf{37$\times$} down to \textbf{26,927}, yielding a \textbf{5.0$\times$} latency speedup on \texttt{lastpoint} at 1M rows (\textbf{43.18~ms} for TimescaleDB vs.\ \textbf{217.08~ms} for PostgreSQL). As a fairness caveat, vanilla PostgreSQL can emulate loose index scans manually using a recursive CTE (\texttt{WITH RECURSIVE}), though at the expense of significantly more complex, non-idiomatic SQL.
 
-\subsubsection{Native Columnar Compression and Strategic SQL Advantage}
-Beyond partitioning, TimescaleDB~2.x features \textbf{native hybrid columnar compression}~\cite{timescaledb2018}. While recent chunks retain a row-oriented layout optimal for high-frequency inserts and point updates, older historical chunks can be asynchronously compressed into columnar segments grouped by series identifier (\texttt{segmentby = 'host'}) and ordered chronologically (\texttt{orderby = 'time'}). Type-specific codecs (Gorilla for floating-point metrics, \textit{Delta-of-delta} with \textit{Simple-8b} for timestamps, and dictionary compression for strings) can achieve up to 90\% storage reduction according to literature benchmarks~\cite{timescaledb2018}. In our benchmark suite, measurements were conducted on uncompressed chunks to reflect real-time active ingestion and to allow direct, uninhibited point updates without decompression overhead (as in-place updates on compressed chunks in TimescaleDB require prior decompression or staged insertion).
+\subsubsection{Columnar Compression, Continuous Aggregates, and SQL Compatibility}
+Introduced in TimescaleDB~1.5 and matured throughout the 2.x branch, \textbf{native hybrid columnar compression} allows older, read-mostly chunks to be asynchronously compressed into columnar batches grouped by entity (\texttt{segmentby = 'host'}) and ordered chronologically (\texttt{orderby = 'time DESC'})~\cite{timescaledb2024docs}. Specialized codecs---Gorilla XOR encoding for floating-point metrics, \textit{Delta-of-delta} with \textit{Simple-8b} for timestamps, and dictionary encoding for strings---achieve up to 90\% storage reduction in vendor benchmarks~\cite{timescaledb2024docs}. In our experiments, chunks were kept uncompressed to reflect active real-time ingestion and allow direct row-level MVCC updates without the internal batch decompression and recompression overhead incurred when updating compressed chunks in TimescaleDB~2.x.
 
-Finally, TimescaleDB's primary operational advantage lies in its \textbf{100\% native SQL compatibility}. It inherits full \textbf{ACID} transactional guarantees, MVCC concurrency control, continuous aggregates, and the ability to execute \textbf{native relational joins} between time-series metrics and static enterprise tables (customer registries, billing contracts, PostGIS layers). Moreover, its C-compiled \texttt{time\_bucket()} function provides an efficient grouping primitive that outperformed standard PostgreSQL \texttt{date\_trunc()} in our \texttt{double-groupby-all} tests at 1M rows (\textbf{31.35~ms} for TimescaleDB versus \textbf{78.93~ms} for vanilla PostgreSQL and \textbf{124.73~ms} for InfluxDB).
+TimescaleDB~2.x also provides \textbf{Continuous Aggregates}---incrementally refreshed materialized views defined over \texttt{time\_bucket()} that pre-compute recurring roll-ups such as \texttt{double-groupby-all}~\cite{timescaledb2024docs}. We deliberately kept continuous aggregates disabled during benchmarking to preserve a fair comparison of raw query execution.
+
+Finally, TimescaleDB provides \textbf{full PostgreSQL SQL compatibility}, inheriting ACID transactions, MVCC concurrency control, and native relational joins with business tables (e.g., subscriber registries, billing contracts, or PostGIS geometries). On \texttt{double-groupby-all} at 1M rows, TimescaleDB executes in \textbf{31.35~ms} versus \textbf{78.93~ms} for PostgreSQL (\textbf{2.5$\times$} speedup) and \textbf{124.73~ms} for InfluxDB. Because both PostgreSQL's \texttt{date\_trunc()} and TimescaleDB's \texttt{time\_bucket()} are native C functions, this advantage over vanilla PostgreSQL reflects the combined effect of 30-minute chunk pruning (excluding 4 of 6 chunks on the 1-hour filter), \texttt{Parallel Append}, and \texttt{time\_bucket()} rather than the bucketing function in isolation.
+
+\subsection{PostgreSQL 16 (Relational Baseline)}
+
+To quantify the genuine value added by specialized TSDB engines, we benchmark \textbf{PostgreSQL~16} (\texttt{postgres:16-alpine}) as a classical relational baseline~\cite{postgresql2024docs}.
+
+\subsubsection{Storage Engine, MVCC Update Semantics, and Baseline Indexing}
+PostgreSQL stores tuples in row-oriented heap files organized into 8~KB pages under \textbf{Multi-Version Concurrency Control (MVCC)}~\cite{postgresql2024docs}. Under MVCC, a point \texttt{UPDATE} (\texttt{update-single}) does not overwrite bytes in place; instead, it marks the old tuple version obsolete and inserts a new row version (a behavior shared by uncompressed TimescaleDB chunks), leaving dead tuples to be reclaimed asynchronously by the background \texttt{autovacuum} daemon. This stands in direct contrast to InfluxDB's immutable TSM write-and-supersede model.
+
+Our PostgreSQL baseline runs with the default \texttt{postgres:16-alpine} settings (\texttt{shared\_buffers = [PG\_SB]}, \texttt{max\_parallel\_workers\_per\_gather = [PG\_WORKERS]}) within the 4.0~GB container RAM limit and stores all measurements in a single unpartitioned \texttt{cpu} table. Note that the official \texttt{timescale/timescaledb} Docker image executes \texttt{timescaledb-tune} during initialization (yielding \texttt{shared\_buffers = [TS\_SB]} and \texttt{max\_parallel\_workers\_per\_gather = [TS\_WORKERS]} in our container), a configuration difference recorded as a threat to validity. To ensure a fair, well-tuned relational baseline rather than a naive unindexed table, we created two explicit B-Tree indexes matching our workload:
+\begin{itemize}
+    \item \texttt{idx\_cpu\_host\_time} on \texttt{(host, time DESC)} to support \texttt{lastpoint} ordering and sub-2~ms indexed lookups on \texttt{update-single} (\textbf{1.38~ms} at 1M rows).
+    \item \texttt{idx\_cpu\_time} on \texttt{(time DESC)} to accelerate time-range filters (as confirmed by \texttt{Parallel Index Scan} in \texttt{EXPLAIN} on \texttt{cpu-max-all-1}).
+\end{itemize}
+
+\subsubsection{Retention and Native Partitioning Limitations}
+Without partitioning, expiring historical telemetry in PostgreSQL requires row-level \texttt{DELETE} statements followed by \texttt{VACUUM}, generating substantial WAL volume, index bloat, and I/O contention. While PostgreSQL~16 supports declarative range partitioning (\texttt{PARTITION BY RANGE (time)})---which enables native partition pruning and instantaneous \texttt{DROP TABLE} retention---partition creation, retention scheduling, columnar compression, and \texttt{SkipScan} optimization must all be engineered and maintained manually, motivating specialized extensions such as TimescaleDB.
+
+\subsection{Comparative Architectural Summary}
+
+Table~\ref{tab:arch_comparison} summarizes the core architectural differences across the three evaluated database engines.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.5cm}
+                >{\raggedright\arraybackslash}p{4.1cm}
+                >{\raggedright\arraybackslash}p{4.2cm}
+                >{\raggedright\arraybackslash}p{3.9cm}}
+\toprule
+\textbf{Dimension} & \textbf{InfluxDB 2.7} & \textbf{TimescaleDB 2.x} & \textbf{PostgreSQL 16} \\
+\midrule
+\textbf{Storage Engine} & TSM (LSM-Tree derivative), immutable columnar files. & PostgreSQL heap chunks (row-oriented active, columnar compressed). & Monolithic row-oriented heap (8~KB pages) with MVCC. \\
+\addlinespace[4pt]
+\textbf{Indexing} & TSI hybrid inverted index (RAM + mmap) on tags. & Local per-chunk B-Trees (\texttt{time}, \texttt{host, time DESC}) + \texttt{SkipScan}. & Global B-Trees (\texttt{host, time DESC} and \texttt{time DESC}). \\
+\addlinespace[4pt]
+\textbf{Query Language} & Flux (data-flow pipeline) / legacy InfluxQL. & Full PostgreSQL SQL + \texttt{time\_bucket()}, continuous aggregates. & Standard PostgreSQL SQL (\texttt{date\_trunc()}, window functions). \\
+\addlinespace[4pt]
+\textbf{Partitioning} & Automatic time-based \textit{Shard Groups}. & Automatic hypertable \textit{Chunks} (30-min interval in benchmark). & Unpartitioned baseline (manual declarative partitioning available). \\
+\addlinespace[4pt]
+\textbf{Compression} & Native TSM codecs (delta+Simple8b/RLE, Gorilla, bit-pack, Snappy). & Optional hybrid columnar compression (Gorilla, Delta-of-delta). & TOAST only; no native time-series columnar compression. \\
+\addlinespace[4pt]
+\textbf{Update Semantics} & No \texttt{UPDATE}; overwrite via identical series key + timestamp. & MVCC row versioning (uncompressed); batch recompression if compressed. & MVCC row versioning; dead tuples reclaimed by \texttt{autovacuum}. \\
+\addlinespace[4pt]
+\textbf{Retention / Purge} & Instant filesystem shard deletion via Bucket policies. & Instant partition \texttt{DROP TABLE} via \texttt{drop\_chunks()}. & Row-level \texttt{DELETE} + \texttt{VACUUM} (or manual \texttt{DROP PARTITION}). \\
+\bottomrule
+\end{tabular}
+\caption{Architectural comparison of the three evaluated database management systems.}
+\label{tab:arch_comparison}
+\end{table}
 
 \section{Benchmarking Methodology and Application Use Case}
 
@@ -248,35 +312,35 @@ The clean direct benchmark experiments across the four calibrated scale factors 
 \begin{enumerate}
     \item \textbf{\texttt{lastpoint} Query at 1M Rows (Proof of Skip Scan Speedup):}
     \begin{itemize}
-        \item \textbf{Measurements:} TimescaleDB completes the query in \textbf{102.00~ms} compared to \textbf{758.00~ms} for vanilla PostgreSQL, achieving a decisive \textbf{7.4$\times$} average speedup. InfluxDB executes in \textbf{226.00~ms}.
-        \item \textbf{Empirical Plan Analysis:} Low-level profiling under \texttt{EXPLAIN (ANALYZE, BUFFERS)} reveals that vanilla PostgreSQL performs an exhaustive sequential index scan (\texttt{Index Scan using idx\_cpu\_host\_time}) reading all $1\,000\,000$ index entries and touching \textbf{1,001,424~buffer blocks}. In contrast, TimescaleDB activates a native \textbf{\texttt{Custom Scan (SkipScan)}} operator on every physical chunk, skipping directly between distinct \texttt{host} prefix keys without inspecting intermediate timestamps. This reduces buffer hits to just \textbf{26,927~blocks} (\textbf{37$\times$ fewer memory accesses}).
+        \item \textbf{Measurements:} TimescaleDB completes the query in \textbf{43.18} $\pm$ \textbf{0.97~ms} compared to \textbf{217.08} $\pm$ \textbf{10.23~ms} for vanilla PostgreSQL, achieving a decisive \textbf{5.0$\times$} speedup. InfluxDB executes in \textbf{132.76} $\pm$ \textbf{9.14~ms}.
+        \item \textbf{Empirical Plan Analysis:} Low-level profiling under \texttt{EXPLAIN (ANALYZE, BUFFERS)} reveals that vanilla PostgreSQL performs an exhaustive sequential index scan (\texttt{Index Scan using idx\_cpu\_host\_time}) reading all $1\,000\,000$ index entries and touching \textbf{1,007,973~buffer blocks}. In contrast, TimescaleDB activates a native \textbf{\texttt{Custom Scan (SkipScan)}} operator on every physical chunk, skipping directly between distinct \texttt{host} prefix keys without inspecting intermediate timestamps. This reduces buffer hits to just \textbf{26,927~blocks} (\textbf{37$\times$ fewer memory accesses}).
     \end{itemize}
 
     \item \textbf{\texttt{double-groupby-all} at 100K and 1M (Grouped Rollup Optimization):}
     \begin{itemize}
-        \item \textbf{Measurements:} Across an identical 1-hour temporal window returning 540 rows (60 minutes $\times$ 9 regions), TimescaleDB executes in \textbf{170.00~ms} at 1M rows, outperforming PostgreSQL (\textbf{276.00~ms}, $1.6\times$ speedup via \texttt{time\_bucket()}) and InfluxDB (\textbf{1473.00~ms}, $8.6\times$ speedup over Flux).
-        \item \textbf{Architectural Cause:} InfluxDB's Flux runtime interprets streams in memory without query compilation; chaining multi-series grouping before windowing introduces massive stream reassembly overhead compared to compiled PostgreSQL executors.
+        \item \textbf{Measurements:} Across an identical 1-hour temporal window returning 540 rows (60 minutes $\times$ 9 regions), TimescaleDB executes in \textbf{31.35} $\pm$ \textbf{0.85~ms} at 1M rows, outperforming PostgreSQL (\textbf{78.93} $\pm$ \textbf{0.70~ms}, $2.5\times$ speedup via \texttt{time\_bucket()}) and InfluxDB (\textbf{124.73} $\pm$ \textbf{5.33~ms}, $4.0\times$ speedup over Flux).
+        \item \textbf{Architectural Cause:} InfluxDB's Flux runtime interprets streams in memory without query compilation; chaining multi-series grouping before windowing introduces stream reassembly overhead compared to compiled PostgreSQL executors.
     \end{itemize}
 
     \item \textbf{Physical Chunk Pruning on \texttt{cpu-max-all-1} (1M Rows):}
     \begin{itemize}
-        \item \textbf{Measurements:} Vanilla PostgreSQL slightly outperforms TimescaleDB here (\textbf{94.00~ms} vs \textbf{116.00~ms}), while InfluxDB trails at \textbf{207.00~ms}.
-        \item \textbf{Empirical Proof of Chunk Pruning:} Configured with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}, the 1M dataset ($2\text{h } 46\text{m } 30\text{s}$) is partitioned into 6 distinct chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). For the 1-hour query window, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that the planner prunes 4 out of 6 chunks (\textbf{67\% physical exclusion}), executing a \texttt{Parallel Append} across only the two active chunks and reading \textbf{3,760~blocks}, versus \textbf{4,433~blocks} for vanilla PostgreSQL's index scan. The slight latency penalty for TimescaleDB comes from the \texttt{Parallel Append} operator overhead required to merge the active chunks.
+        \item \textbf{Measurements:} TimescaleDB executes in \textbf{12.00} $\pm$ \textbf{0.45~ms}, outperforming vanilla PostgreSQL (\textbf{21.58} $\pm$ \textbf{0.69~ms}, a \textbf{1.8$\times$} speedup) and InfluxDB (\textbf{42.35} $\pm$ \textbf{2.17~ms}).
+        \item \textbf{Empirical Proof of Chunk Pruning:} Configured with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}, the 1M dataset ($2\text{h } 46\text{m } 30\text{s}$) is partitioned into 6 distinct chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). For the 1-hour query window, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that the planner prunes 4 out of 6 chunks (\textbf{67\% physical exclusion}), executing a \texttt{Parallel Append} across only the two active chunks and reading \textbf{3,760~blocks}, versus \textbf{4,433~blocks} for vanilla PostgreSQL's index scan.
     \end{itemize}
 
     \item \textbf{Point Update Performance (\texttt{update-single}):}
     \begin{itemize}
-        \item \textbf{Measurements:} Execution times flatline consistently around \textbf{83~ms -- 106~ms} across all scales and databases (e.g., \textbf{83.00~ms} for PostgreSQL and \textbf{92.00~ms} for TimescaleDB at 1M rows).
-        \item \textbf{Operational Context:} This plateau demonstrates ideal $O(1)$ stability. The absolute measured latency is artificially dominated by the \texttt{docker exec} process invocation overhead crossing the host OS virtualization boundary (WSL2), proving that the underlying in-engine mutation remains instantaneous.
+        \item \textbf{Measurements:} Direct socket execution reveals true sub-2ms kernel latency: \textbf{1.38} $\pm$ \textbf{0.11~ms} for PostgreSQL and \textbf{1.71} $\pm$ \textbf{0.15~ms} for TimescaleDB, demonstrating ideal $O(1)$ index stability from 1K to 1M rows. InfluxDB authentic point writes matching all 10 composite tags average \textbf{47.69} $\pm$ \textbf{0.58~ms} due to HTTP network round-trip.
+        \item \textbf{Operational Caveat on Columnar Compression:} Updates were executed on uncompressed active row chunks. In production, updating compressed columnar chunks requires prior decompression or staged insertion.
     \end{itemize}
 
     \item \textbf{Ingestion Throughput at 1M Rows:}
     \begin{itemize}
-        \item \textbf{Measurements:} Direct pipeline streaming shows that TimescaleDB ingested the 1M dataset in \textbf{10,727~ms} ($\sim 93\,222$~rows/s), PostgreSQL in \textbf{10,694~ms} ($\sim 93\,510$~rows/s), and InfluxDB via Line Protocol in \textbf{26,012~ms} ($\sim 38\,443$~rows/s).
+        \item \textbf{Measurements:} Direct pipeline streaming shows that TimescaleDB ingested the 1M dataset in \textbf{10,816~ms} ($\sim 92\,450$~rows/s), PostgreSQL in \textbf{12,284~ms} ($\sim 81\,400$~rows/s), and InfluxDB via Line Protocol in \textbf{22,819~ms} ($\sim 43\,820$~rows/s).
     \end{itemize}
 \end{enumerate}
 
-\subsection{Summary Table of Execution Times (Mean Latency in ms)}
+\subsection{\texorpdfstring{Summary Table of Execution Times (Mean Latency $\pm$ Std in ms)}{Summary Table of Execution Times (Mean Latency +/- Std in ms)}}
 
 \begin{table}[htbp]
 \centering
@@ -286,24 +350,24 @@ The clean direct benchmark experiments across the four calibrated scale factors 
 \toprule
 \textbf{Operation} & \textbf{Database Engine} & \textbf{1K} & \textbf{10K} & \textbf{100K} & \textbf{1M} \\
 \midrule
-\texttt{update-single} & PostgreSQL & $106.00$ & $86.00$ & $91.00$ & $83.00$ \\
-\texttt{update-single} & TimescaleDB & $95.00$ & $86.00$ & $96.00$ & $92.00$ \\
-\texttt{update-single} & InfluxDB & $106.00$ & $93.00$ & $91.00$ & $92.00$ \\
+\texttt{update-single}  & PostgreSQL  & $1.70 \pm 0.21$ & $1.41 \pm 0.24$ & $1.52 \pm 0.19$ & $1.38 \pm 0.11$ \\
+                        & TimescaleDB & $1.85 \pm 0.19$ & $1.83 \pm 0.33$ & $1.59 \pm 0.13$ & $1.71 \pm 0.15$ \\
+                        & InfluxDB    & $47.30 \pm 1.33$ & $47.98 \pm 1.33$ & $47.35 \pm 1.59$ & $47.69 \pm 0.58$ \\
 \midrule
-\texttt{cpu-max-all-1} & PostgreSQL & $94.00$ & $81.00$ & $86.00$ & $94.00$ \\
-\texttt{cpu-max-all-1} & TimescaleDB & $104.00$ & $86.00$ & $104.00$ & $116.00$ \\
-\texttt{cpu-max-all-1} & InfluxDB & $102.00$ & $93.00$ & $194.00$ & $207.00$ \\
+\texttt{cpu-max-all-1}  & PostgreSQL  & $0.60 \pm 0.11$ & $0.97 \pm 0.13$ & $6.55 \pm 0.32$ & $21.58 \pm 0.69$ \\
+                        & TimescaleDB & $0.70 \pm 0.07$ & $1.57 \pm 0.22$ & $5.43 \pm 0.28$ & $\mathbf{12.00 \pm 0.45}$ \\
+                        & InfluxDB    & $47.50 \pm 0.34$ & $50.50 \pm 3.45$ & $40.37 \pm 2.34$ & $42.35 \pm 2.17$ \\
 \midrule
-\texttt{lastpoint} & PostgreSQL & $93.00$ & $87.00$ & $98.00$ & $758.00$ \\
-\texttt{lastpoint} & TimescaleDB & $99.00$ & $83.00$ & $89.00$ & $102.00$ \\
-\texttt{lastpoint} & InfluxDB & $94.00$ & $96.00$ & $184.00$ & $226.00$ \\
+\texttt{lastpoint}      & PostgreSQL  & $0.83 \pm 0.11$ & $5.68 \pm 0.28$ & $15.74 \pm 0.59$ & $217.08 \pm 10.23$ \\
+                        & TimescaleDB & $0.62 \pm 0.07$ & $1.16 \pm 0.13$ & $7.02 \pm 0.26$ & $\mathbf{43.18 \pm 0.97}$ \\
+                        & InfluxDB    & $47.19 \pm 1.05$ & $55.22 \pm 3.38$ & $95.05 \pm 4.31$ & $132.76 \pm 9.14$ \\
 \midrule
-\texttt{double-groupby-all} & PostgreSQL & $92.00$ & $79.00$ & $105.00$ & $276.00$ \\
-\texttt{double-groupby-all} & TimescaleDB & $96.00$ & $86.00$ & $104.00$ & $170.00$ \\
-\texttt{double-groupby-all} & InfluxDB & $116.00$ & $239.00$ & $1509.00$ & $1473.00$ \\
+\texttt{double-groupby} & PostgreSQL  & $1.11 \pm 0.09$ & $3.22 \pm 0.14$ & $24.76 \pm 0.75$ & $78.93 \pm 0.70$ \\
+                        & TimescaleDB & $0.90 \pm 0.14$ & $2.48 \pm 0.10$ & $15.90 \pm 0.69$ & $\mathbf{31.35 \pm 0.85}$ \\
+                        & InfluxDB    & $49.34 \pm 3.79$ & $53.17 \pm 3.77$ & $87.67 \pm 6.08$ & $124.73 \pm 5.33$ \\
 \bottomrule
 \end{tabular}
-\caption{Benchmark average execution latencies (warm cache, mean over runs 2 through 6) across dataset scale factors under rigorous query equivalence.}
+\caption{Benchmark execution latencies (warm cache, mean $\pm$ sample standard deviation over runs 2 through 6) across dataset scale factors under rigorous query equivalence.}
 \label{tab:benchmark_results}
 \end{table}
 
