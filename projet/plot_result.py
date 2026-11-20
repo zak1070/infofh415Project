@@ -7,8 +7,8 @@ import shutil
 sns.set_theme(style="whitegrid")
 df = pd.read_csv("summary_queries_clean.csv")
 
-scale_order = ["1k", "10k", "100k", "1m"]
-df["scale"] = pd.Categorical(df["scale"], categories=scale_order, ordered=True)
+scale_map = {"1k": 1000, "10k": 10000, "100k": 100000, "1m": 1000000}
+df["scale_num"] = df["scale"].str.lower().map(scale_map)
 
 query_types = df["query_type"].unique()
 palette = {"PostgreSQL": "#1f77b4", "TimescaleDB": "#ff7f0e", "InfluxDB": "#2ca02c"}
@@ -18,9 +18,9 @@ for q in query_types:
     subset = df[df["query_type"] == q]
     
     for db in ["PostgreSQL", "TimescaleDB", "InfluxDB"]:
-        db_sub = subset[subset["db"] == db].sort_values("scale")
+        db_sub = subset[subset["db"] == db].sort_values("scale_num")
         plt.errorbar(
-            x=db_sub["scale"], 
+            x=db_sub["scale_num"], 
             y=db_sub["avg_time_ms"], 
             yerr=db_sub["std_time_ms"],
             label=db,
@@ -32,11 +32,13 @@ for q in query_types:
             markersize=6
         )
     
-    plt.title(f"Benchmark Performance: {q} (mean ± std)", fontsize=14, fontweight="bold")
-    plt.xlabel("Data Scale (Objects / Rows)", fontsize=12)
-    plt.ylabel("Execution Time (ms)", fontsize=12)
-    plt.legend(title="Database Engine", fontsize=11, title_fontsize=11)
-    plt.grid(True, which="both", ls="--", alpha=0.7)
+    plt.xscale('log')
+    plt.yscale('log')
+    plt.title(f"Benchmark Performance: {q} (Log-Log Scale, mean ± std)", fontsize=13, fontweight="bold")
+    plt.xlabel("Data Scale (Total Rows / Objects)", fontsize=11)
+    plt.ylabel("Execution Time (ms)", fontsize=11)
+    plt.legend(title="Database Engine", fontsize=10, title_fontsize=10)
+    plt.grid(True, which="both", ls="--", alpha=0.6)
     plt.tight_layout()
     
     filename = f"plot_{q}.png"
