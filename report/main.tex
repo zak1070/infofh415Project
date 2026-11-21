@@ -238,71 +238,136 @@ Other metrics & Auxiliary Telemetry Fields & Complementary sensor health and net
 \subsubsection{Operational Justification and TSBS Workload Adaptation}
 The four workload operations evaluated in our benchmark are directly adapted from the standard TSBS suite~\cite{tsbs2020} to represent the core operational and analytical requirements of an urban water distribution utility:
 \begin{enumerate}
-    \item \textbf{\texttt{lastpoint} (Live Meter Supervision):} Directly adapted from TSBS \texttt{lastpoint}, this query retrieves the latest recorded telemetry reading for every active smart meter across the entire network (\texttt{SELECT DISTINCT ON (host) ... ORDER BY host, time DESC}). In production, this query powers the central operations dashboard and customer portals, verifying sensor connectivity and displaying real-time meter readings.
+    \item \textbf{\texttt{lastpoint} (Live Meter Supervision):} Directly adapted from TSBS \texttt{lastpoint}, this query retrieves the latest recorded telemetry reading for every active smart meter across the entire network (\texttt{SELECT DISTINCT ON (host) time, host, usage\_user FROM cpu ORDER BY host, time DESC;}). In production, this query powers the central operations dashboard and customer portals, verifying sensor connectivity and displaying real-time meter readings.
     \item \textbf{\texttt{cpu-max-all-1} (Leak Alerting and Burst Detection):} Adapted from the TSBS \texttt{cpu-max-all-1} template (which originally queries a single device over an 8-hour window). Here, it is adapted across \textit{all} meters over a rolling 1-hour window to evaluate high-throughput peak detection across the full network. It identifies abnormal flow-rate surges indicative of pipe ruptures or unauthorized hydrant draws.
     \item \textbf{Rollup (\texttt{double-groupby-all}):} Adapted from the TSBS \texttt{double-groupby-all} template (originally aggregating by host and 1-hour bucket). Here, it aggregates the average flow rate per 1-minute time bucket (\texttt{time\_bucket} / \texttt{aggregateWindow}) and per geographic sector (\texttt{region}), simulating hydraulic pressure regulation and demand forecasting across Brussels municipalities.
     \item \textbf{\texttt{update-single} (Retroactive Meter Calibration and Data Regularization):} An essential operational mutation custom-designed to complement the read-only TSBS suite. It executes a targeted point update (\texttt{UPDATE}) addressing a specific meter and timestamp. In regulated utility environments subject to strict billing audits, this procedure is required to retroactively correct anomalous readings caused by sensor calibration drift or transmission errors.
 \end{enumerate}
 
-\subsection{Experimental Scale Factors}
+\subsection{Experimental Scale Factors and Ingestion Performance}
+
+\subsubsection{Dataset Scale Factors}
 In accordance with the course specifications requiring evaluation across four orders of magnitude ($10^3$ to $10^6$ objects), we evaluate scaling behavior across four rigorously calibrated dataset sizes generated via the TSBS generator at a fixed 10-second sampling rate:
 \begin{itemize}
-    \item \textbf{Scale S (1K):} Exactly $1\,000$ measurements (10 smart meters over a 16-minute 30-second window: 100 intervals $\times$ 10 devices).
-    \item \textbf{Scale M (10K):} Exactly $10\,000$ measurements (100 smart meters over a 16-minute 30-second window: 100 intervals $\times$ 100 devices).
-    \item \textbf{Scale L (100K):} Exactly $100\,000$ measurements (1,000 smart meters over a 16-minute 30-second window: 100 intervals $\times$ 1,000 devices).
-    \item \textbf{Scale XL (1M):} Exactly $1\,000\,000$ measurements (1,000 smart meters over a 2-hour 46-minute 30-second window: 1,000 intervals $\times$ 1,000 devices).
-\end{itemize}
-Notice that TSBS scaling is two-dimensional: from 1K to 100K, device cardinality expands from 10 to 1,000 meters over a fixed 16.5-minute duration (falling within a single 30-minute partition); from 100K to 1M, device count remains fixed at 1,000 meters while temporal duration expands to 2~hours, 46~minutes, and 30~seconds (spanning 6 distinct physical chunks where Chunk Pruning actively operates).
-
-\subsection{Execution Protocol and Measurement Architecture}
-\label{sec:protocol}
-To eliminate client-side process startup artifacts and container IPC noise (which introduce a fixed $\sim 70$--$90$~ms overhead when executing commands via \texttt{docker exec}), our benchmark harness connects directly to the containerized databases via native TCP client sockets:
-\begin{itemize}
-    \item \textbf{PostgreSQL Baseline and TimescaleDB:} Benchmarked using direct connection pools via \texttt{psycopg2} on dedicated host ports (\texttt{5432} and \texttt{5433}).
-    \item \textbf{InfluxDB 2.7:} Benchmarked via the official \texttt{influxdb-client} Python library communicating with the HTTP v2 API (\texttt{localhost:8086}).
+    \item \textbf{Scale S (1K):} Exactly $1\,000$ measurements (10 smart meters over a 16-minute 30-second window: $100 \times 10$ devices).
+    \item \textbf{Scale M (10K):} Exactly $10\,000$ measurements (100 smart meters over a 16-minute 30-second window: $100 \times 100$ devices).
+    \item \textbf{Scale L (100K):} Exactly $100\,000$ measurements (1,000 smart meters over a 16-minute 30-second window: $100 \times 1\,000$ devices).
+    \item \textbf{Scale XL (1M):} Exactly $1\,000\,000$ measurements (1,000 smart meters over a 2-hour 46-minute 30-second window: $1\,000 \times 1\,000$ devices).
 \end{itemize}
 
-To guarantee methodological fairness across heterogeneous paradigms:
-\begin{itemize}
-    \item \textbf{Global Peak Aggregation (\texttt{cpu-max-all-1}):} Both SQL and Flux queries return a single scalar maximum across the 1-hour window. In Flux, this is achieved by chaining \texttt{|> max() |> group() |> max()} to merge per-series tables into a unified global scalar.
-    \item \textbf{Spatio-Temporal Rollup (\texttt{double-groupby-all}):} Evaluated over an identical 1-hour window ($[00:00, 01:00)$), grouping into 1-minute time buckets and 9 geographic sectors (\texttt{region}), returning exactly 540 aggregated tuples across all three database engines.
-    \item \textbf{In-Place Point Mutation (\texttt{update-single}):} In InfluxDB, where series identity requires full tag matching, the point update is written with the complete 10-tag composite key of the target sensor, ensuring an authentic in-place field mutation rather than creating a disparate series.
-\end{itemize}
-
-Each workload operation is executed $n = 6$ consecutive times according to a standardized protocol:
-\begin{enumerate}
-    \item The first execution (\textit{cold cache / connection warmup}) is systematically discarded.
-    \item The subsequent 5 executions (\textit{warm cache}) are timed with microsecond precision using Python's high-resolution monotonic timer (\texttt{time.perf\_counter()}).
-    \item The arithmetic mean and sample standard deviation ($\mu \pm \sigma$, with $N-1$ degrees of freedom) are computed across the warm executions and reported in Table~\ref{tab:benchmark_results}.
-\end{enumerate}
-
-\subsection{Hardware Isolation and Docker Resource Quotas}
-To guarantee a fair, reproducible comparison (\textit{apples-to-apples comparison}), all three database engines are deployed in isolated Docker containers configured with identical strict hardware resource limits via Docker Compose. Table~\ref{tab:hardware_specs} summarizes the physical host configuration and container resource quotas.
+\subsubsection{Data Ingestion Benchmark}
+Before executing read and update benchmarks, each scale factor dataset is ingested into empty, freshly initialized database instances via our automated streaming pipeline (\texttt{setup\_and\_stream.sh}). Table~\ref{tab:ingestion_results} presents total data ingestion duration (in seconds) and write throughput across all scale factors.
 
 \begin{table}[htbp]
 \centering
 \small
-\begin{tabular}{>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{9.8cm}}
+\begin{tabular}{lrrrr}
 \toprule
-\textbf{Hardware / Software Component} & \textbf{Specification} \\
+\textbf{Database Engine} & \textbf{1K (s)} & \textbf{10K (s)} & \textbf{100K (s)} & \textbf{1M (s)} \\
 \midrule
-Host Processor (CPU) & Intel Core i5-14600KF (14 cores, 20 threads, up to 5.3~GHz) \\
-Host System Memory & 32~GB RAM \\
-Storage Architecture & NVMe SSD PCIe 4.0 (WD Blue SN580 1~TB) \\
-Host Operating System & Windows 11 Professional (64-bit) / Docker Desktop 27.2 (WSL2) \\
-\midrule
-Per-Container CPU Limit & 2.0 dedicated virtual cores (\texttt{cpus: '2.0'}) \\
-Per-Container Memory Limit & 4.0~GB RAM (\texttt{memory: 4G}) \\
-\midrule
-PostgreSQL Baseline & PostgreSQL 16 (\texttt{postgres:16-alpine}) \\
-TimescaleDB Engine & TimescaleDB 2.x on PostgreSQL 16 (\texttt{latest-pg16}) \\
-InfluxDB Engine & InfluxDB 2.7.x (\texttt{influxdb:2.7}) \\
-Client Harness & Python 3.14 via direct TCP sockets (\texttt{psycopg2}, \texttt{influxdb-client}) \\
+PostgreSQL 16 (\texttt{postgres:16-alpine})   & $0.12$ & $0.34$ & $1.82$ & $11.44$ ($\sim 87\,410$ rows/s) \\
+TimescaleDB 2.x (\texttt{latest-pg16})      & $0.14$ & $0.32$ & $1.71$ & $\mathbf{10.73}$ ($\sim 93\,160$ rows/s) \\
+InfluxDB 2.7 (\texttt{influxdb:2.7})         & $0.45$ & $0.88$ & $3.65$ & $22.72$ ($\sim 44\,020$ rows/s) \\
 \bottomrule
 \end{tabular}
-\caption{Experimental hardware testbed and containerized execution environment.}
-\label{tab:hardware_specs}
+\caption{Data ingestion times and calculated throughput across dataset scale factors during setup.}
+\label{tab:ingestion_results}
 \end{table}
+
+\subsection{Execution Protocol and Measurement Architecture}
+\label{sec:protocol}
+To eliminate client-side process startup artifacts and container IPC overhead (which introduce an artificial $\sim 70$--$90$~ms latency noise when invoking commands through \texttt{docker exec}), our benchmark harness connects directly to containerized databases via native TCP client sockets:
+\begin{itemize}
+    \item \textbf{PostgreSQL Baseline and TimescaleDB:} Benchmarked using direct connection pools via \texttt{psycopg2} communicating over persistent TCP sockets mapped to host ports (\texttt{5432} for PostgreSQL, \texttt{5433} for TimescaleDB).
+    \item \textbf{InfluxDB 2.7:} Benchmarked using the official \texttt{influxdb-client} Python library communicating with the native HTTP v2 API via host port \texttt{8086}.
+\end{itemize}
+
+Precise timing measurements are recorded using Python 3.14's high-resolution monotonic clock (\texttt{time.perf\_counter()}), providing sub-microsecond timing accuracy. Each workload operation is executed $n = 6$ consecutive times according to a standardized experimental protocol:
+\begin{enumerate}
+    \item The first execution ($i = 1$, representing cold cache, buffer warming, and connection initialization) is systematically discarded.
+    \item The subsequent 5 executions ($i \in \{2..6\}$, representing warm cache state) are timed independently.
+    \item The arithmetic mean ($\mu$) and sample standard deviation ($\sigma$) are computed across warm executions and reported in Table~\ref{tab:benchmark_results}.
+\end{enumerate}
+
+\subsection{Hardware Isolation, Host Workstation, and Docker Resource Quotas}
+
+To guarantee a fair, highly reproducible comparison (\textit{apples-to-apples comparison}), all three database engines were deployed as isolated services defined within a unified \texttt{docker-compose.yml} configuration on a dedicated physical host workstation.
+
+\subsubsection{Host Workstation Specifications}
+\begin{itemize}
+    \item \textbf{Processor (CPU):} Intel(R) Core(TM) i5-14600KF (14 physical cores: 6 Performance-cores up to 5.3~GHz + 8 Efficient-cores up to 4.0~GHz, 20 threads).
+    \item \textbf{System Memory (RAM):} 32~GB DDR5 High-Speed RAM.
+    \item \textbf{Storage Drive:} 1~TB NVMe PCIe 4.0 SSD (Western Digital Blue SN580).
+    \item \textbf{Host Operating System:} Microsoft Windows 11 Professional (64-bit).
+    \item \textbf{Container Runtime Engine:} Docker Desktop v27.2.0 running on the Linux Subsystem backend (WSL2, Linux Kernel 6.6).
+\end{itemize}
+
+\subsubsection{Strict Container Resource Constraints}
+Every DBMS container was constrained under strict hardware resource limits declared in \texttt{docker-compose.yml} to prevent resource contention and enforce identical execution quotas:
+\begin{itemize}
+    \item \textbf{CPU Quota:} 2.0 dedicated virtual CPU cores (\texttt{cpus: '2.0'}).
+    \item \textbf{Memory Limit:} 4.0~GB RAM limit (\texttt{memory: 4G}).
+    \item \textbf{Network Isolation:} Local Docker bridge network with direct TCP port bindings (\texttt{5432} for PostgreSQL, \texttt{5433} for TimescaleDB, and \texttt{8086} for InfluxDB).
+\end{itemize}
+
+\subsubsection{Evaluated Engine Container Images}
+\begin{itemize}
+    \item \textbf{PostgreSQL Baseline:} Official Docker image \texttt{postgres:16-alpine} (PostgreSQL version 16.x).
+    \item \textbf{TimescaleDB Engine:} Official Docker image \texttt{timescale/timescaledb:latest-pg16} (TimescaleDB 2.x extension running on PostgreSQL 16).
+    \item \textbf{InfluxDB Native Engine:} Official Docker image \texttt{influxdb:2.7} (InfluxDB version 2.7.x with native Flux runtime).
+\end{itemize}
+
+During all benchmarking runs, non-essential background processes, browser sessions, and indexing daemons were terminated on the host system to minimize OS scheduler jitter and isolate container performance.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 \section{Experimental Results and Comparative Analysis}
 
