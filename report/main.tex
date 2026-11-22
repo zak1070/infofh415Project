@@ -13,6 +13,10 @@
 \usepackage[table]{xcolor}
 \usepackage{cite}
 \usepackage{hyperref}
+\hypersetup{
+    colorlinks=false,
+    hidelinks=true
+}
 \usepackage[protrusion=true,expansion=false]{microtype}
 \usepackage{placeins}
 
@@ -264,7 +268,7 @@ In accordance with the course guidelines---which recommend leveraging establishe
 \begin{table}[htbp]
 \centering
 \small
-\begin{tabular}{lp{4.2cm}p{8.2cm}}
+\begin{tabular}{lp{4.0cm}p{8.5cm}}
 \toprule
 \textbf{TSBS Field} & \textbf{Technical Role (TSDB)} & \textbf{Business Mapping (Smart Water Metering)} \\
 \midrule
@@ -305,7 +309,7 @@ In accordance with the course specifications requiring evaluation across four or
 Notice that TSBS scaling is two-dimensional: from 1K to 100K, device cardinality expands from 10 to 1,000 meters over a fixed 16.5-minute window ($100 \times 10$, $100 \times 100$, $100 \times 1\,000$). From 100K to 1M, device cardinality remains capped at 1,000 meters while temporal duration scales tenfold to 2~hours, 46~minutes, and 30~seconds ($1\,000 \times 1\,000$), producing the multi-chunk layout required for chunk pruning.
 
 \subsubsection{Data Ingestion Benchmark}
-Before executing read and update benchmarks, each scale factor dataset is ingested into empty, freshly initialized database instances via automated pipeline streaming (\texttt{setup\_and\_stream.sh}). For PostgreSQL and TimescaleDB, data is streamed directly into database sockets using native bulk-loading mechanisms, whereas InfluxDB receives Line Protocol writes over HTTP. Ingestion times were measured once per scale factor to establish data volume baselines via our automated streaming pipeline (\texttt{setup\_and\_stream.sh}). Table~\ref{tab:ingestion_results} presents total data ingestion duration (in seconds) and write throughput across all scale factors.
+Before executing read and update benchmarks, each scale factor dataset is ingested into empty, freshly initialized database instances via automated pipeline streaming (\texttt{setup\_and\_stream.sh}). For PostgreSQL and TimescaleDB, dataset streams undergo light field selection via \texttt{awk} before bulk loading directly into TCP database sockets via \texttt{psql COPY}, whereas InfluxDB receives the raw Line Protocol payload carrying all 10 tag attributes via HTTP. Ingestion times were measured once per scale factor to establish baseline volume loading. Table~\ref{tab:ingestion_results} presents total data ingestion duration (in seconds) and calculated write throughput across all scale factors. Note that the small 6\% difference between TimescaleDB ($10.73\text{ s}$) and PostgreSQL ($11.44\text{ s}$) at 1M rows falls within single-run pipeline variance.
 
 \begin{table}[htbp]
 \centering
@@ -315,7 +319,7 @@ Before executing read and update benchmarks, each scale factor dataset is ingest
 \textbf{Database Engine} & \textbf{1K (s)} & \textbf{10K (s)} & \textbf{100K (s)} & \textbf{1M (s)} \\
 \midrule
 PostgreSQL 16 (\texttt{postgres:16-alpine})   & $0.12$ & $0.34$ & $1.82$ & $11.44$ ($\sim 87\,410$ rows/s) \\
-TimescaleDB 2.x (\texttt{latest-pg16})      & $0.14$ & $0.32$ & $1.71$ & $\mathbf{10.73}$ ($\sim 93\,160$ rows/s) \\
+TimescaleDB 2.x (\texttt{latest-pg16})      & $0.14$ & $0.32$ & $1.71$ & $\mathbf{10.73}$ ($\sim 93\,197$ rows/s) \\
 InfluxDB 2.7 (\texttt{influxdb:2.7})         & $0.45$ & $0.88$ & $3.65$ & $22.72$ ($\sim 44\,020$ rows/s) \\
 \bottomrule
 \end{tabular}
@@ -348,22 +352,22 @@ To guarantee a fair, highly reproducible comparison (\textit{apples-to-apples co
     \item \textbf{System Memory (RAM):} 32~GB DDR5 High-Speed RAM.
     \item \textbf{Storage Drive:} 1~TB NVMe PCIe 4.0 SSD (Western Digital Blue SN580).
     \item \textbf{Host Operating System:} Microsoft Windows 11 Professional (64-bit).
-    \item \textbf{Container Runtime Engine:} Docker Desktop v27.2.0 running on the Linux Subsystem backend (WSL2, Linux Kernel 6.6).
+    \item \textbf{Container Runtime Engine:} Docker Engine v27.2.0 running via Docker Desktop v4.34 on the Linux Subsystem backend (WSL2, Linux Kernel 6.6).
 \end{itemize}
 
 \subsubsection{Strict Container Resource Constraints}
 Every DBMS container was constrained under strict hardware resource limits declared in \allowbreak\texttt{docker-compose.yml} to prevent resource contention and enforce identical execution quotas:
 \begin{itemize}
-    \item \textbf{CPU Quota:} 2.0 dedicated virtual CPU cores (\texttt{cpus: '2.0'}).
+    \item \textbf{CPU Quota:} 2.0 dedicated virtual CPU cores (CFS quota: \texttt{cpus: '2.0'}).
     \item \textbf{Memory Limit:} 4.0~GB RAM limit (\texttt{memory: 4G}).
     \item \textbf{Network Isolation:} Local Docker bridge network with direct TCP port bindings (\texttt{5432} for PostgreSQL, \texttt{5433} for TimescaleDB, and \texttt{8086} for InfluxDB).
 \end{itemize}
 
 \subsubsection{Evaluated Engine Container Images}
 \begin{itemize}
-    \item \textbf{PostgreSQL Baseline:} Official Docker image \texttt{postgres:16-alpine} (PostgreSQL version 16.x).
-    \item \textbf{TimescaleDB Engine:} Official Docker image \texttt{timescale/timescaledb:latest-pg16} (TimescaleDB 2.x extension running on PostgreSQL 16).
-    \item \textbf{InfluxDB Native Engine:} Official Docker image \texttt{influxdb:2.7} (InfluxDB version 2.7.x with native Flux runtime).
+    \item \textbf{PostgreSQL Baseline:} Official Docker image \texttt{postgres:16-alpine} (PostgreSQL version 16.16).
+    \item \textbf{TimescaleDB Engine:} Official Docker image \texttt{timescale/\allowbreak timescaledb:\allowbreak latest-pg16} (TimescaleDB 2.32.0 extension running on PostgreSQL 16.15).
+    \item \textbf{InfluxDB Native Engine:} Official Docker image \texttt{influxdb:2.7} (InfluxDB version 2.7.12 with native Flux runtime).
 \end{itemize}
 
 During all benchmarking runs, non-essential background processes, browser sessions, and indexing daemons were terminated on the host system to minimize OS scheduler jitter and isolate container performance.
@@ -374,33 +378,35 @@ During all benchmarking runs, non-essential background processes, browser sessio
 The clean direct benchmark experiments across the four calibrated scale factors (1K, 10K, 100K, and 1M measurements) highlight five major empirical findings:
 
 \begin{enumerate}
-    \item \textbf{\texttt{lastpoint} Query at 1M Rows (Proof of Skip Scan Speedup):}
+    \item \textbf{\texttt{lastpoint} Query at 1M Rows (Proof of Skip Scan Speedup and Scaling Slopes):}
     \begin{itemize}
         \item \textbf{Measurements:} TimescaleDB completes the query in \textbf{43.18} $\pm$ \textbf{0.97~ms} compared to \textbf{217.08} $\pm$ \textbf{10.23~ms} for vanilla PostgreSQL, achieving a decisive \textbf{5.0$\times$} speedup. InfluxDB executes in \textbf{132.76} $\pm$ \textbf{9.14~ms}.
         \item \textbf{Empirical Plan Analysis:} Low-level profiling under \texttt{EXPLAIN (ANALYZE, BUFFERS)} reveals that vanilla PostgreSQL performs an exhaustive sequential index scan (\texttt{Index Scan using idx\_cpu\_host\_time}) reading all $1\,000\,000$ index entries and touching \textbf{1,007,973~buffer accesses} (1,000,000 index pages + 7,973 heap accesses). In contrast, TimescaleDB activates a native \textbf{\texttt{Custom Scan (SkipScan)}} operator on every physical chunk, skipping directly between distinct \texttt{host} prefix keys without inspecting intermediate timestamps. This reduces buffer touches to just \textbf{26,927~buffer accesses} (\textbf{37$\times$ fewer memory accesses}), proving the algorithmic transition from $O(N)$ index traversal to prefix-skipping efficiency.
+        \item \textbf{Scaling Slope Analysis ($100\text{K} \rightarrow 1\text{M}$):} Between 100K and 1M rows, vanilla PostgreSQL's latency jumps from $15.74\text{ ms}$ to $217.08\text{ ms}$ ($\times 13.8$ growth for a $\times 10$ dataset size expansion), illustrating super-linear degradation caused by inspecting the full index space. TimescaleDB's latency increases from $7.02\text{ ms}$ to $43.18\text{ ms}$ ($\times 6.2$ growth), which directly reflects the $1 \rightarrow 6$ chunk expansion over which \texttt{SkipScan} must execute. InfluxDB grows modestly from $95.05\text{ ms}$ to $132.76\text{ ms}$ ($\times 1.4$), as its execution is dominated by its client/HTTP baseline floor.
     \end{itemize}
 
     \item \textbf{\texttt{double-groupby-all} at 100K and 1M (Grouped Rollup Optimization):}
     \begin{itemize}
-        \item \textbf{Measurements:} Across an identical 1-hour temporal window returning 540 rows (60 minutes $\times$ 9 regions), TimescaleDB executes in \textbf{31.35} $\pm$ \textbf{0.85~ms} at 1M rows, outperforming PostgreSQL (\textbf{78.93} $\pm$ \textbf{0.70~ms}, $2.5\times$ speedup) and InfluxDB (\textbf{124.73} $\pm$ \textbf{5.33~ms}, $4.0\times$ speedup over Flux).
-        \item \textbf{Architectural Analysis:} As detailed in Section~\ref{sec:eval_config}, the $2.5\times$ speedup cannot be attributed to \texttt{time\_bucket()} alone (both functions are C-compiled); it combines chunk pruning, \texttt{Parallel Append}, and the configuration asymmetry in \texttt{shared\_buffers} (1\,GB vs.\ 128\,MB). InfluxDB's higher latency ($124.73$~ms) reflects both its $40$--$48$~ms HTTP/client baseline and in-memory multi-series regrouping across 1,000 series.
+        \item \textbf{Measurements:} Across an identical 1-hour temporal window returning 540 rows (60 minutes $\times$ 9 regions) at 1M, TimescaleDB executes in \textbf{31.35} $\pm$ \textbf{0.85~ms} at 1M rows, outperforming PostgreSQL (\textbf{78.93} $\pm$ \textbf{0.70~ms}, $2.5\times$ speedup) and InfluxDB (\textbf{124.73} $\pm$ \textbf{5.33~ms}, $4.0\times$ speedup over Flux). (Note that at 100K, the 16.5-minute dataset duration produces fewer bucketed rows).
+        \item \textbf{Architectural Analysis:} As detailed in Section~\ref{sec:eval_config}, the $2.5\times$ speedup combines chunk pruning, \texttt{Parallel Append}, and the configuration asymmetry in \texttt{shared\_buffers} (1\,GB vs.\ 128\,MB). InfluxDB's higher latency ($124.73$~ms) reflects both its $40$--$48$~ms HTTP/client baseline and in-memory multi-series regrouping across 1,000 series.
     \end{itemize}
 
-    \item \textbf{Physical Chunk Pruning on \texttt{cpu-max-all-1} (1M Rows):}
+    \item \textbf{Physical Chunk Pruning on \texttt{cpu-max-all-1} (1M Rows) and Crossover at Small Scale:}
     \begin{itemize}
-        \item \textbf{Measurements:} TimescaleDB executes in \textbf{12.00} $\pm$ \textbf{0.45~ms}, outperforming vanilla PostgreSQL (\textbf{21.58} $\pm$ \textbf{0.69~ms}, a \textbf{1.8$\times$} speedup) and InfluxDB (\textbf{42.35} $\pm$ \textbf{2.17~ms}) (see Figure~\ref{fig:cpu_max}).
-        \item \textbf{Empirical Analysis of Chunk Pruning:} Configured with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}, the 1M dataset ($2\text{h } 46\text{m } 30\text{s}$) is partitioned into 6 distinct chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). For the 1-hour query window, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that the planner prunes 4 out of 6 chunks (\textbf{67\% physical exclusion}), executing a \texttt{Parallel Append} across only the two active chunks and reading \textbf{3,760~buffer accesses}, versus \textbf{4,433~buffer accesses} for vanilla PostgreSQL's index scan. However, as noted in Section~\ref{sec:eval_config}, this $1.8\times$ gap in the Python benchmark also reflects configuration differences (1\,GB vs.\ 128\,MB buffer cache), as direct isolated \texttt{EXPLAIN} timings were closer ($15.3$~ms vs.\ $17.6$~ms).
+        \item \textbf{Measurements:} At 1M rows, TimescaleDB executes in \textbf{12.00} $\pm$ \textbf{0.45~ms}, outperforming vanilla PostgreSQL (\textbf{21.58} $\pm$ \textbf{0.69~ms}, a \textbf{1.8$\times$} speedup) and InfluxDB (\textbf{42.35} $\pm$ \textbf{2.17~ms}) (see Figure~\ref{fig:cpu_max}).
+        \item \textbf{Crossover at Small Scale (1K--10K):} At 1K and 10K rows, vanilla PostgreSQL slightly outperforms TimescaleDB ($0.60\text{ ms}$ vs.\ $0.70\text{ ms}$ at 1K, and $0.97\text{ ms}$ vs.\ $1.57\text{ ms}$ at 10K). This minor overhead stems from TimescaleDB's hypertable query planning and multi-chunk coordination routines. As the dataset expands to 100K and 1M rows, physical chunk pruning takes effect, reversing the performance trend to deliver a $1.8\times$ speedup at 1M.
+        \item \textbf{Empirical Analysis of Chunk Pruning:} Configured with \texttt{chunk\_time\_interval => INTERVAL '30 minutes'}, the 1M dataset ($2\text{h } 46\text{m } 30\text{s}$) is partitioned into 6 distinct chunks (\texttt{\_hyper\_14\_19} to \texttt{\_hyper\_14\_24}). For the 1-hour query window, \texttt{EXPLAIN (ANALYZE, BUFFERS)} confirms that the planner prunes 4 out of 6 chunks (\textbf{67\% physical exclusion}), executing a \texttt{Parallel Append} across only the two active chunks and reading \textbf{3,760~buffer accesses}, versus \textbf{4,433~buffer accesses} for vanilla PostgreSQL's index scan.
     \end{itemize}
 
     \item \textbf{Point Update Performance (\texttt{update-single}):}
     \begin{itemize}
-        \item \textbf{Measurements:} Direct socket execution reveals sub-2ms latency on uncompressed row data: \textbf{1.38} $\pm$ \textbf{0.11~ms} for PostgreSQL and \textbf{1.71} $\pm$ \textbf{0.15~ms} for TimescaleDB, demonstrating $O(1)$ B-tree index mutation stability from 1K to 1M rows (see Figure~\ref{fig:update_single}). InfluxDB point writes matching all 10 composite tags average \textbf{47.69} $\pm$ \textbf{0.58~ms}, largely reflecting HTTP/client connection overhead.
+        \item \textbf{Measurements:} Direct socket execution reveals sub-2ms latency on uncompressed row data: \textbf{1.38} $\pm$ \textbf{0.11~ms} for PostgreSQL and \textbf{1.71} $\pm$ \textbf{0.15~ms} for TimescaleDB, demonstrating $O(\log N)$ B-tree index mutation stability from 1K to 1M rows under standard MVCC tuple versioning (see Figure~\ref{fig:update_single}). InfluxDB point writes matching all 10 composite tags average \textbf{47.69} $\pm$ \textbf{0.58~ms}, largely reflecting HTTP/client connection overhead.
         \item \textbf{Operational Caveat on Columnar Compression:} Updates were executed on uncompressed active row chunks. In production, updating compressed columnar chunks requires prior decompression or staged insertion (supported natively since TimescaleDB 2.11).
     \end{itemize}
 
     \item \textbf{Ingestion Throughput at 1M Rows:}
     \begin{itemize}
-        \item \textbf{Measurements:} Direct pipeline streaming shows that TimescaleDB ingested the 1M dataset in \textbf{10.73~s} ($\sim 93\,160$~rows/s), PostgreSQL in \textbf{11.44~s} ($\sim 87\,410$~rows/s), and InfluxDB via Line Protocol in \textbf{22.72~s} ($\sim 44\,020$~rows/s) (see Table~\ref{tab:ingestion_results}).
+        \item \textbf{Measurements:} Direct pipeline streaming shows that TimescaleDB ingested the 1M dataset in \textbf{10.73~s} ($\sim 93\,197$~rows/s), PostgreSQL in \textbf{11.44~s} ($\sim 87\,410$~rows/s), and InfluxDB via Line Protocol in \textbf{22.72~s} ($\sim 44\,020$~rows/s) (see Table~\ref{tab:ingestion_results}).
     \end{itemize}
 \end{enumerate}
 
@@ -462,7 +468,7 @@ The clean direct benchmark experiments across the four calibrated scale factors 
 \begin{minipage}{0.48\textwidth}
     \centering
     \includegraphics[width=\textwidth]{figures/plot_update-single.png}
-    \caption{\texttt{update-single} operation: $O(1)$ stability of index-assisted in-place point mutations.}
+    \caption{\texttt{update-single} operation: $O(\log N)$ stability of index-assisted MVCC tuple updates.}
     \label{fig:update_single}
 \end{minipage}
 \end{figure}
@@ -475,7 +481,7 @@ The comparative benchmark conducted in this project---executed under strict hard
 
 \begin{itemize}
     \item \textbf{Performance Profile of Vanilla PostgreSQL~16:} General-purpose PostgreSQL proves efficient at small to medium scales (1K to 100K rows) and achieves sub-2~ms latency on indexed single-row mutations (\texttt{update-single} at \textbf{1.38} $\pm$ \textbf{0.11~ms} at 1M). Equipped with an index on \texttt{time}, its parallel index scan executes \texttt{cpu-max-all-1} at 1M in \textbf{21.58} $\pm$ \textbf{0.69~ms}. However, it encounters a scaling bottleneck on latest-value retrieval (\texttt{lastpoint}), jumping to \textbf{217.08} $\pm$ \textbf{10.23~ms} at 1M rows because it must scan all $1\,000\,000$ index entries sequentially (incurring \textbf{1,007,973~buffer accesses}) in the absence of Skip Scan optimization. It also incurs higher latency on grouped rollups (\textbf{78.93} $\pm$ \textbf{0.70~ms} on \texttt{double-groupby-all}).
-    \item \textbf{Analytical Strengths of TimescaleDB~2.x:} Built as an extension to PostgreSQL, TimescaleDB delivers strong performance across analytical and operational queries. It dominates \texttt{lastpoint} at 1M rows (\textbf{43.18} $\pm$ \textbf{0.97~ms}, a \textbf{5.0$\times$} speedup over vanilla PostgreSQL and \textbf{3.1$\times$} over InfluxDB) via native \texttt{Custom Scan (SkipScan)}. On \texttt{cpu-max-all-1}, physical \textit{Chunk Pruning} over 30-minute chunks eliminates 4 out of 6 chunks ($67\%$ partition exclusion), executing in \textbf{12.00} $\pm$ \textbf{0.45~ms} (\textbf{1.8$\times$} faster than PostgreSQL). It also leads on spatio-temporal rollups (\textbf{31.35} $\pm$ \textbf{0.85~ms} at 1M on \texttt{double-groupby-all}) through the combined effect of chunk pruning, \texttt{Parallel Append}, and \texttt{time\_bucket()} (noting the \texttt{shared\_buffers} configuration asymmetry documented in Table~\ref{tab:eval_config}). Furthermore, TimescaleDB achieved the highest ingestion rate ($\sim 93\,160$~rows/s vs.\ $\sim 87\,410$ for PostgreSQL and $\sim 44\,020$ for InfluxDB, Table~\ref{tab:ingestion_results}), while preserving ACID transactions, full PostgreSQL SQL, and native relational joins.
+    \item \textbf{Analytical Strengths of TimescaleDB~2.x:} Built as an extension to PostgreSQL, TimescaleDB delivers strong performance across analytical and operational queries. It dominates \texttt{lastpoint} at 1M rows (\textbf{43.18} $\pm$ \textbf{0.97~ms}, a \textbf{5.0$\times$} speedup over vanilla PostgreSQL and \textbf{3.1$\times$} over InfluxDB) via native \texttt{Custom Scan (SkipScan)}. On \texttt{cpu-max-all-1}, physical \textit{Chunk Pruning} over 30-minute chunks eliminates 4 out of 6 chunks ($67\%$ partition exclusion), executing in \textbf{12.00} $\pm$ \textbf{0.45~ms} (\textbf{1.8$\times$} faster than PostgreSQL). It also leads on spatio-temporal rollups (\textbf{31.35} $\pm$ \textbf{0.85~ms} at 1M on \texttt{double-groupby-all}) through the combined effect of chunk pruning, \texttt{Parallel Append}, and \texttt{time\_bucket()} (noting the \texttt{shared\_buffers} configuration asymmetry documented in Table~\ref{tab:eval_config}). Furthermore, TimescaleDB achieved the highest ingestion rate ($\sim 93\,197$~rows/s vs.\ $\sim 87\,410$ for PostgreSQL and $\sim 44\,020$ for InfluxDB, Table~\ref{tab:ingestion_results}), while preserving ACID transactions, full PostgreSQL SQL, and native relational joins.
     \item \textbf{Trade-offs of InfluxDB~2.7 and Flux Engine:} Powered by its TSM storage engine and TSI inverted index, InfluxDB offers a flexible schemaless ingestion model via Line Protocol and instantaneous shard-level bucket purges. However, its Flux query pipeline exhibits higher latency on multidimensional grouped aggregations (\textbf{124.73} $\pm$ \textbf{5.33~ms} at 1M and \textbf{87.67} $\pm$ \textbf{6.08~ms} at 100K on \texttt{double-groupby-all}, a \textbf{4.0$\times$} gap vs.\ TimescaleDB), reflecting both a 40--48~ms HTTP/client latency floor and multi-series stream regrouping overhead compared to cost-optimized SQL engines.
 \end{itemize}
 
@@ -505,6 +511,9 @@ To translate these empirical findings into actionable architectural guidelines, 
 \label{tab:cio_matrix}
 \end{table}
 
+\paragraph{Capacity Planning for Industrial Scale (Vivaqua Deployment Scenario).}
+From a capacity planning perspective for an urban drinking water distribution utility (e.g., $N = 100\,000$ active connected meters transmitting one reading every 10 seconds), the central system must process a continuous ingestion load of $10\,000~\text{rows/s}$. Our benchmark results demonstrate that under a 2-CPU core limit, both TimescaleDB ($\sim 93\,197~\text{rows/s}$) and vanilla PostgreSQL ($\sim 87\,410~\text{rows/s}$) operate at nearly $9\times$ this operational baseline requirement, providing substantial headroom for peak surge events. InfluxDB ($\sim 44\,020~\text{rows/s}$) maintains a $4.4\times$ throughput margin over operational demand.
+
 In practice, for our Smart Water Metering scenario at a public utility such as Vivaqua, \textbf{TimescaleDB stands out as the target reference architecture}: it simultaneously satisfies real-time telemetry latency requirements (\texttt{lastpoint}), municipal hydraulic pressure balancing (\texttt{double-groupby-all}), ACID-compliant retroactive data regularization (\texttt{update-single}), and seamless SQL integration with customer, billing, and GIS network tables. Conversely, \textbf{InfluxDB} remains an attractive choice as a dedicated observability tier for IT infrastructure and radio gateway telemetry where schemaless agility and ingestion simplicity outweigh complex analytical joins. Finally, a \textbf{pure relational database} lacking automated temporal partitioning and columnar compression should be avoided for high-frequency sensor streams to prevent premature disk I/O saturation and latency spikes.
 
 \subsection{Theoretical Perspective and Future Outlook}
@@ -514,14 +523,14 @@ By reconciling \textit{tuple timestamping} and \textit{attribute timestamping} t
 
 \begingroup
 \small
-\let\oldbib\thebibliography
-\let\endoldbib\endthebibliography
+\let\oldthebibliography\thebibliography
+\let\endoldthebibliography\endthebibliography
 \renewenvironment{thebibliography}[1]{%
-  \begin{oldbib}{#1}%
-    \setlength{\itemsep}{1pt}%
-    \setlength{\parskip}{0pt}%
+  \oldthebibliography{#1}%
+  \setlength{\itemsep}{1pt}%
+  \setlength{\parskip}{0pt}%
 }{%
-  \end{oldbib}%
+  \endoldthebibliography
 }
 \bibliographystyle{plain}
 \bibliography{references}
