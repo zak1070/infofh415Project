@@ -466,6 +466,7 @@ The clean direct benchmark experiments across the four calibrated scale factors 
     \label{fig:update_single}
 \end{minipage}
 \end{figure}
+\FloatBarrier
 
 \section{Conclusion and Architectural Recommendations}
 
@@ -511,7 +512,19 @@ Closing the loop with the theoretical foundations introduced at the beginning of
 
 By reconciling \textit{tuple timestamping} and \textit{attribute timestamping} through compact temporal data types (as implemented in MobilityDB), Ahmed et al.~\cite{ahmed2025reconciling} show that physically co-locating an entity's temporal evolution and embedding native temporal operators inside the database kernel eliminates these bottlenecks for temporal data warehouses. Modern TSDBs transpose an analogous principle for high-frequency \textit{point timestamping}: whether through TSM columnar blocks grouped by series in InfluxDB or \texttt{host}-segmented compressed chunks and native \texttt{time\_bucket()} operators in TimescaleDB, these engines streamline temporal roll-ups while avoiding the storage bloat of naive relational designs. A promising future direction for smart urban utilities would therefore be to combine, within a unified PostgreSQL ecosystem, TimescaleDB for high-frequency stationary sensor streams and MobilityDB~\cite{ahmed2025reconciling} for tracking mobile maintenance fleets and evolving network topologies.
 
+\begingroup
+\small
+\let\oldbib\thebibliography
+\let\endoldbib\endthebibliography
+\renewenvironment{thebibliography}[1]{%
+  \begin{oldbib}{#1}%
+    \setlength{\itemsep}{1pt}%
+    \setlength{\parskip}{0pt}%
+}{%
+  \end{oldbib}%
+}
 \bibliographystyle{plain}
 \bibliography{references}
+\endgroup
 
 \end{document}
