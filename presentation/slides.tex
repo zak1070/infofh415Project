@@ -1,0 +1,810 @@
+\documentclass[aspectratio=169, 11pt]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{adjustbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+
+% Palette moderne académique & data engineering
+\definecolor{NavyPrimary}{HTML}{0F2942}
+\definecolor{BlueAccent}{HTML}{1E6091}
+\definecolor{TealHighlight}{HTML}{008080}
+\definecolor{AmberAccent}{HTML}{D97706}
+\definecolor{SlateBg}{HTML}{F4F7FA}
+\definecolor{TextDark}{HTML}{1E293B}
+\definecolor{TextMuted}{HTML}{64748B}
+\definecolor{CardBorder}{HTML}{CBD5E1}
+
+\setbeamercolor{normal text}{fg=TextDark, bg=white}
+\setbeamercolor{structure}{fg=NavyPrimary}
+\setbeamercolor{frametitle}{fg=NavyPrimary, bg=SlateBg}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{subtitle}{fg=SlateBg}
+\setbeamercolor{author}{fg=white}
+\setbeamercolor{institute}{fg=SlateBg}
+\setbeamercolor{date}{fg=SlateBg}
+\setbeamercolor{block title}{fg=white, bg=NavyPrimary}
+\setbeamercolor{block body}{fg=TextDark, bg=SlateBg}
+\setbeamercolor{block title alerted}{fg=white, bg=AmberAccent}
+\setbeamercolor{block body alerted}{fg=TextDark, bg=SlateBg}
+\setbeamercolor{block title example}{fg=white, bg=TealHighlight}
+\setbeamercolor{block body example}{fg=TextDark, bg=SlateBg}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{enumerate items}[default]
+
+\setbeamersize{text margin left=0.6cm, text margin right=0.6cm}
+\setlength{\tabcolsep}{4pt}
+\setlength{\leftmargini}{1.1em}
+\setbeamertemplate{itemize/enumerate body begin}{\vspace{-0.1cm}}
+
+\setbeamerfont{frametitle}{size=\large, series=\bfseries}
+\setbeamerfont{framesubtitle}{size=\footnotesize, series=\mdseries}
+
+\setbeamertemplate{frametitle}{
+    \nointerlineskip
+    \begin{beamercolorbox}[wd=\paperwidth,leftskip=0.6cm,rightskip=0.6cm]{frametitle}
+        \vskip 0.18cm
+        \usebeamerfont{frametitle}\insertframetitle\par
+        \ifx\insertframesubtitle\empty\else
+            \vskip 2pt
+            {\usebeamerfont{framesubtitle}\color{TextMuted}\insertframesubtitle\par}
+        \fi
+        \vskip 0.18cm
+    \end{beamercolorbox}
+    \nointerlineskip
+    {\color{BlueAccent}\hrule height 1.5pt}
+    \vskip 0.22cm
+}
+
+\setbeamertemplate{footline}{%
+    \leavevmode%
+    \begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=1ex,leftskip=0.6cm,rightskip=0.6cm]{date in head/foot}%
+        {\color{TextMuted}\scriptsize INFO-H-415 --- Time Series Databases: InfluxDB vs.\ TimescaleDB vs.\ PostgreSQL}%
+        \hfill{\color{TextMuted}\scriptsize \insertframenumber{} / \inserttotalframenumber}%
+    \end{beamercolorbox}%
+    \vskip0pt%
+}
+
+\newcommand{\sectionslide}[3]{
+    \begin{frame}[plain]
+        \begin{tikzpicture}[remember picture,overlay]
+            \fill[NavyPrimary] (current page.south west) rectangle (current page.north east);
+            \fill[BlueAccent] (current page.south west) rectangle ([xshift=0.45cm]current page.north west);
+            \node[anchor=west, text width=13.2cm, align=left, inner sep=0pt]
+                at ([xshift=1.4cm]current page.west) {%
+                {\color{AmberAccent}\bfseries\fontsize{48}{54}\selectfont #1\par}
+                \vspace{0.3cm}
+                {\color{white}\bfseries\fontsize{24}{28}\selectfont #2\par}
+                \vspace{0.4cm}
+                {\color{SlateBg}\large #3\par}
+            };
+        \end{tikzpicture}
+    \end{frame}
+}
+
+\title[Time Series Databases (TSDB)]{Comparative Analysis and Benchmarking of Time Series Databases (TSDB)}
+\subtitle{A Study of InfluxDB 2.7 and TimescaleDB 2.x against the Relational Baseline PostgreSQL 16}
+\author[M'Hamdi, Ghorafi, El Homaidi, Turk]{Zakaria M'Hamdi, Moncef Ghorafi, Aymane El Homaidi, Wassim Turk}
+\institute[ULB]{Universit\'e Libre de Bruxelles (ULB) --- INFO-H-415 Advanced Databases}
+\date{Academic Year 2025--2026}
+
+\begin{document}
+
+% ==============================================================================
+% SLIDE 1: TITLE SLIDE
+% ==============================================================================
+\begin{frame}[plain]
+    \begin{tikzpicture}[remember picture,overlay]
+        \fill[NavyPrimary] (current page.south west) rectangle (current page.north east);
+        \fill[AmberAccent] ([yshift=1.15cm]current page.south west) rectangle ([yshift=1.25cm]current page.south east);
+    \end{tikzpicture}
+    \vspace{0.5cm}
+    {\color{AmberAccent}\small\bfseries INFO-H-415: ADVANCED DATABASES --- PROJECT PRESENTATION\par}
+    \vspace{0.25cm}
+
+    {\color{white}\LARGE\bfseries Time Series Databases with InfluxDB and TimescaleDB\par}
+    \vspace{0.2cm}
+    {\color{SlateBg}\large Comparative Architectural Analysis \& Empirical Benchmark against PostgreSQL 16\par}
+    \vspace{0.75cm}
+
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            {\color{AmberAccent}\footnotesize\bfseries SUBGROUP A: THEORY \& INFLUXDB\par}
+            {\color{white}\normalsize Aymane El Homaidi \& Wassim Turk\par}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            {\color{AmberAccent}\footnotesize\bfseries SUBGROUP B: POSTGRESQL, TIMESCALEDB \& BENCHMARKING\par}
+            {\color{white}\normalsize Zakaria M'Hamdi \& Moncef Ghorafi\par}
+        \end{column}
+    \end{columns}
+    \vfill
+    {\color{SlateBg}\footnotesize Universit\'e Libre de Bruxelles (ULB) $\bullet$ Lecturer: Prof.\ Esteban Zim\'anyi $\bullet$ Academic Year 2025--2026\par}
+    \vspace{0.2cm}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 2: APPLICATION USE CASE & BENCHMARK MAPPING
+% ==============================================================================
+\begin{frame}{Application Context: Smart Water Metering (Vivaqua)}
+    \framesubtitle{Grounding standard TSBS telemetry workloads in an urban Brussels utility scenario}
+    \begin{columns}[T]
+        \begin{column}{0.43\textwidth}
+            \begin{block}{Domain Scenario}
+                \small
+                \begin{itemize}
+                    \item Public drinking water utility modeled after \textbf{Vivaqua} (Brussels).
+                    \item Connected meters over LoRaWAN / NB-IoT reporting every \textbf{10 seconds}.
+                    \item \textbf{Workload profile:} append-heavy streams, recent-window analytics, rare retroactive billing fixes.
+                    \item \textbf{Standard benchmark:} \textbf{TSBS} (\texttt{cpu-only}) mapped 1:1 to water metering.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.54\textwidth}
+            \centering
+            \renewcommand{\arraystretch}{1.15}
+            \scriptsize
+            \begin{tabularx}{\linewidth}{l l >{\raggedright\arraybackslash}X}
+                \toprule
+                \textbf{Utility Need} & \textbf{Workload Op.} & \textbf{Technical Role} \\
+                \midrule
+                Stream ingestion & \texttt{COPY} / \texttt{LP} & Bulk-load 1K$\rightarrow$1M readings \\
+                \addlinespace[2pt]
+                Live supervision & \texttt{lastpoint} & Latest value per meter (\texttt{DISTINCT ON}) \\
+                \addlinespace[2pt]
+                Leak / burst alert & \texttt{cpu-max-all-1} & Global max over 1-hour window \\
+                \addlinespace[2pt]
+                Hydraulic roll-up & \texttt{double-groupby} & 1-min mean by sector (\texttt{region}) \\
+                \addlinespace[2pt]
+                Billing audit fix & \texttt{update-single} & Targeted point mutation (\texttt{host\_0}) \\
+                \bottomrule
+            \end{tabularx}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 3: ROADMAP (3 BALANCED PARTS FOR 45 MIN)
+% ==============================================================================
+\begin{frame}{Presentation Roadmap}
+    \framesubtitle{Three balanced parts covering foundations, internal architectures, and empirical evaluation}
+    \vspace{0.15cm}
+    \begin{columns}[T]
+        \begin{column}{0.31\textwidth}
+            \begin{block}{Part 1: Foundations}
+                \small
+                \begin{itemize}
+                    \item Temporal DB limits (1NF, coalescing, SQL:2011)
+                    \item Tuple vs.\ attribute timestamping (VLDBJ 2025)
+                    \item TSDB requirements \& data model
+                    \item Evaluated engines
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.31\textwidth}
+            \begin{block}{Part 2: Architectures}
+                \small
+                \begin{itemize}
+                    \item \textbf{InfluxDB 2.7:} TSM, TSI, Line Protocol \& Flux
+                    \item \textbf{TimescaleDB 2.x:} Hypertables, Chunk Pruning, SkipScan
+                    \item \textbf{PostgreSQL 16:} MVCC \& B-Tree baseline
+                    \item Side-by-side matrix
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.31\textwidth}
+            \begin{block}{Part 3: Benchmark}
+                \small
+                \begin{itemize}
+                    \item Protocol, 2D scaling \& Threats to Validity
+                    \item Ingestion \& latency results ($1\text{K} \rightarrow 1\text{M}$)
+                    \item Scaling plots \& \texttt{EXPLAIN} proofs
+                    \item CIO Matrix \& MobilityDB outlook
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 4: PART 1 TRANSITION
+% ==============================================================================
+\sectionslide{Part 1}{Theoretical Foundations \& TSDBs}{From classical temporal relational databases to specialized time-series engines}
+
+% ==============================================================================
+% SLIDE 5: FROM CLASSICAL TEMPORAL DBs TO TSDBs
+% ==============================================================================
+\begin{frame}{From Classical Temporal Databases to TSDBs}
+    \framesubtitle{Situating TSDBs within the INFO-H-415 temporal ontology (Snodgrass 1999; Ahmed et al., VLDBJ 2025)}
+    \begin{columns}[T]
+        \begin{column}{0.50\textwidth}
+            \begin{alertblock}{1NF Tuple Timestamping Bottlenecks}
+                \small
+                Each row stores a validity period \texttt{[FromDate, ToDate)} (e.g., SCD Type~2, SQL:2011 period tables):
+                \begin{itemize}
+                    \item \textbf{Storage bloat:} changing one attribute duplicates all static columns.
+                    \item \textbf{Temporal coalescing:} merging adjacent intervals requires up to 3 nested \texttt{NOT EXISTS} queries in SQL.
+                    \item \textbf{Timeline splitting:} temporal aggregations require expensive interval joins.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \begin{exampleblock}{Attribute \& Point Timestamping}
+                \small
+                \begin{itemize}
+                    \item \textbf{Ahmed, G\'omez, Vaisman \& Zim\'anyi (VLDBJ 34(1):11, 2025):} reconcile tuple and attribute timestamping via compact temporal types (\texttt{tfloat}, \texttt{tint} in MobilityDB).
+                    \item \textbf{TSDB Ontology:} specialize in high-frequency \textbf{discrete valid-time instants} (events) rather than valid-time periods or system-versioned tables.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 6: TSDB REQUIREMENTS & COMPETING PARADIGMS
+% ==============================================================================
+\begin{frame}{Time Series Databases: Requirements \& Paradigms}
+    \framesubtitle{Core engineering principles (O'Neil et al.\ 1996; Pelkonen et al.\ 2015; Jensen et al.\ 2017)}
+    \begin{columns}[T]
+        \begin{column}{0.53\textwidth}
+            \begin{block}{Four Core TSDB Requirements (Jensen et al., 2017)}
+                \footnotesize
+                \begin{enumerate}
+                    \item \textbf{High-throughput ingestion:} absorb thousands to millions of chronologically ordered points/s.
+                    \item \textbf{Domain-specific compression:} exploit monotonic timestamps (delta/Simple8b) and continuous metrics (Gorilla XOR, Pelkonen et al.\ 2015).
+                    \item \textbf{Time-window pruning:} skip historical partitions outside recent predicates.
+                    \item \textbf{Fast roll-ups / downsampling:} low-latency sliding windows and time buckets.
+                \end{enumerate}
+            \end{block}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \begin{exampleblock}{Two Architectural Paradigms}
+                \small
+                \textbf{1.\ Native NoSQL TSDB (InfluxDB):}\\
+                Purpose-built LSM-Tree derivative (O'Neil et al.\ 1996) + inverted tag index, schemaless ingestion.
+                \vspace{0.35cm}
+
+                \textbf{2.\ Hybrid Relational (TimescaleDB):}\\
+                PostgreSQL extension adding automated chronological partitioning and temporal planner hooks over full SQL.
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 7: DATA MODEL & CONCRETE TSBS REPRESENTATION
+% ==============================================================================
+\begin{frame}{Time-Series Data Model: Relational vs.\ Line Protocol}
+    \framesubtitle{Concrete TSBS payload structure loaded into the evaluated engines}
+    \begin{block}{1.\ Relational Schema (PostgreSQL 16 \& TimescaleDB --- 2 Tags, 3 \texttt{DOUBLE PRECISION} Fields)}
+        \centering\footnotesize
+        \begin{tabular}{l l l r r r}
+            \toprule
+            \texttt{time (TIMESTAMPTZ)} & \texttt{host} & \texttt{region} & \texttt{usage\_user} & \texttt{usage\_system} & \texttt{usage\_idle} \\
+            \midrule
+            \texttt{2026-01-01 00:00:00+00} & \texttt{host\_0} & \texttt{eu-west-1} & \texttt{58.0} & \texttt{12.0} & \texttt{30.0} \\
+            \texttt{2026-01-01 00:00:10+00} & \texttt{host\_0} & \texttt{eu-west-1} & \texttt{61.0} & \texttt{11.0} & \texttt{28.0} \\
+            \bottomrule
+        \end{tabular}
+    \end{block}
+    \vspace{0.15cm}
+    \begin{exampleblock}{2.\ InfluxDB Line Protocol (Raw TSBS Stream --- 10 Tags, 10 64-bit Integer Fields)}
+        {\ttfamily\scriptsize\raggedright
+        cpu,hostname=host\_0,region=eu-west-1,datacenter=eu-west-1a,rack=12,\ldots{} usage\_user=58i,usage\_system=12i,usage\_idle=30i,\ldots{} 1767225600000000000\par}
+    \end{exampleblock}
+    \vspace{0.1cm}
+    {\footnotesize
+    \textbf{Series key in InfluxDB:} $(\text{measurement}, \text{full tag set}, \text{field key}) \Rightarrow$ 1,000 hosts $\times$ 10 fields = \textbf{10,000 series}. Suffix \texttt{i} exercises integer codecs rather than Gorilla float XOR.\par}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 8: EVALUATED SYSTEMS OVERVIEW
+% ==============================================================================
+\begin{frame}{Evaluated Systems Under Study}
+    \framesubtitle{Three distinct architectures deployed under identical 2 vCPU / 4 GB RAM Docker quotas}
+    \begin{columns}[T]
+        \begin{column}{0.31\textwidth}
+            \begin{block}{PostgreSQL 16}
+                \small
+                \textbf{Role:} Relational Baseline\\
+                \textbf{Image:} \texttt{postgres:16-alpine}\\
+                \textbf{Version:} 16.16\\[0.2cm]
+                Unpartitioned row-oriented heap (8~KB pages), MVCC, two explicit B-Tree indexes matching our workload.
+            \end{block}
+        \end{column}
+        \begin{column}{0.31\textwidth}
+            \begin{block}{InfluxDB 2.7}
+                \small
+                \textbf{Role:} Native NoSQL TSDB\\
+                \textbf{Image:} \texttt{influxdb:2.7}\\
+                \textbf{Version:} v2.7.12\\[0.2cm]
+                TSM columnar engine, TSI hybrid inverted index, schemaless Line Protocol, Flux query pipeline.
+            \end{block}
+        \end{column}
+        \begin{column}{0.31\textwidth}
+            \begin{block}{TimescaleDB 2.x}
+                \small
+                \textbf{Role:} Hybrid Relational TSDB\\
+                \textbf{Image:} \texttt{latest-pg16}\\
+                \textbf{Version:} 2.32.0 (PG 16.15)\\[0.2cm]
+                Native PG extension: Hypertables, 30-min chunks, Chunk Pruning, Custom Scan (\texttt{SkipScan}), full SQL.
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 9: PART 2 TRANSITION
+% ==============================================================================
+\sectionslide{Part 2}{Architectural Analysis}{Internal storage, indexing, query execution, update semantics, and lifecycle}
+
+% ==============================================================================
+% SLIDE 10: INFLUXDB 2.7 STORAGE & INDEXING
+% ==============================================================================
+\begin{frame}{InfluxDB 2.7: Storage Engine (TSM), Index (TSI) \& Retention}
+    \framesubtitle{Purpose-built LSM-Tree architecture for high-frequency append-mostly streams}
+    \begin{columns}[T]
+        \begin{column}{0.53\textwidth}
+            \begin{block}{TSM (Time-Structured Merge Tree)}
+                \footnotesize
+                \begin{enumerate}
+                    \item \textbf{WAL + RAM Cache:} Sequential append to WAL + sorted in-memory cache turns random writes into sequential I/O.
+                    \item \textbf{Immutable Columnar TSM Files:} Sorted by series key \& timestamp with type-specific codecs:
+                    \begin{itemize}\scriptsize
+                        \item Timestamps: Delta + Simple8b / RLE
+                        \item Int64 (our TSBS fields): Delta + ZigZag + Simple8b
+                        \item Float64: Gorilla XOR; Strings: Snappy
+                    \end{itemize}
+                    \item \textbf{Background Compaction:} Merges TSM levels and resolves overwritten timestamps.
+                \end{enumerate}
+            \end{block}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \begin{exampleblock}{TSI \& Bucket Retention}
+                \footnotesize
+                \begin{itemize}
+                    \item \textbf{TSI:} Hybrid inverted index (RAM + on-disk \texttt{mmap}) resolving tag filters within memory limits.
+                    \item \textbf{Shard Groups:} Expired data purged via instant filesystem file deletion (no \texttt{VACUUM}).
+                \end{itemize}
+            \end{exampleblock}
+            \vspace{0.05cm}
+            \begin{alertblock}{Generation Note (2.x vs.\ 3)}
+                \scriptsize
+                We evaluate \textbf{InfluxDB 2.7} (TSM/TSI/Flux). InfluxDB~3 has since pivoted to Apache Arrow/Parquet + SQL/InfluxQL to address cardinality and Flux limits.
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 11: INFLUXDB 2.7 WRITE SEMANTICS & FLUX
+% ==============================================================================
+\begin{frame}{InfluxDB 2.7: Upsert Semantics \& Flux Query Pipeline}
+    \framesubtitle{Schemaless mutation constraints and functional pipe-forward execution}
+    \begin{columns}[T]
+        \begin{column}{0.46\textwidth}
+            \begin{alertblock}{No SQL \texttt{UPDATE}: Upsert-by-Overwrite}
+                \small
+                \begin{itemize}
+                    \item Updating a point requires re-writing the \textbf{exact measurement, all 10 tags, field key, and nanosecond timestamp}.
+                    \item Omitting even 1 tag silently creates a \textbf{brand-new series}.
+                    \item Our harness pre-fetches all 10 tags of \texttt{host\_0} before timing the synchronous write API.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.51\textwidth}
+            \begin{block}{Flux Pipeline (\texttt{double-groupby-all})}
+                {\ttfamily\scriptsize\raggedright
+                from(bucket: "devops")\\
+                \hspace*{1.5ex}|> range(start: 2026-01-01T00:00:00Z,\\
+                \hspace*{6.5ex}stop: 2026-01-01T01:00:00Z)\\
+                \hspace*{1.5ex}|> filter(fn: (r) => r.\_measurement == "cpu"\\
+                \hspace*{6.5ex}and r.\_field == "usage\_user")\\
+                \hspace*{1.5ex}|> group(columns: ["region"])\\
+                \hspace*{1.5ex}|> aggregateWindow(every: 1m, fn: mean)\par}
+                \vspace{0.15cm}
+                {\footnotesize
+                \begin{itemize}
+                    \item Planner pushes down simple filters/single-series ops.
+                    \item Cross-host regrouping by \texttt{region} before windowed \texttt{mean} + HTTP~v2 serialization incur overhead evaluated in Part~3.
+                \end{itemize}}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 12: TIMESCALEDB 2.x ARCHITECTURE
+% ==============================================================================
+\begin{frame}{TimescaleDB 2.x: Hypertables, Chunk Pruning \& SkipScan}
+    \framesubtitle{Extending PostgreSQL 16 with automated temporal partitioning and custom scan nodes}
+    \begin{columns}[T]
+        \begin{column}{0.50\textwidth}
+            \begin{block}{Hypertables \& Automatic Chunking}
+                \small
+                \begin{itemize}
+                    \item Single logical SQL table physically partitioned into disjoint child tables (\textbf{Chunks}).
+                    \item Configured to \texttt{INTERVAL '30 minutes'} $\Rightarrow$ 6 physical chunks at 1M rows (\texttt{\_hyper\_14\_19} to \texttt{\_24}).
+                    \item \textbf{Chunk Pruning:} planner hooks exclude non-overlapping chunks before scan execution.
+                    \item \textbf{Lifecycle:} instant \texttt{drop\_chunks()} via partition \texttt{DROP TABLE} (zero \texttt{VACUUM}).
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \begin{exampleblock}{Local Indexing, SkipScan \& Compression}
+                \small
+                \begin{itemize}
+                    \item Shallow local B-Trees per chunk: automatic \texttt{time} + explicit \texttt{(host, time DESC)}.
+                    \item \textbf{\texttt{Custom Scan (SkipScan)}:} jumps directly between distinct \texttt{host} prefix keys for \texttt{DISTINCT ON (host)} queries.
+                    \item \textbf{Optional features (disabled in benchmark):} hybrid columnar compression (Gorilla, Delta-of-delta) and Continuous Aggregates over \texttt{time\_bucket()}.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 13: POSTGRESQL 16 BASELINE ARCHITECTURE
+% ==============================================================================
+\begin{frame}{PostgreSQL 16: Relational Baseline Architecture}
+    \framesubtitle{A well-indexed relational reference to measure genuine TSDB value added}
+    \begin{columns}[T]
+        \begin{column}{0.50\textwidth}
+            \begin{block}{Storage, MVCC \& Workload Indexing}
+                \small
+                \begin{itemize}
+                    \item Monolithic row-oriented heap (8~KB pages) under \textbf{MVCC} tuple versioning.
+                    \item Point \texttt{UPDATE} creates a new tuple version and marks the old one obsolete (reclaimed asynchronously by \texttt{autovacuum}).
+                    \item \textbf{Two explicit B-Tree indexes} (no unindexed strawman):
+                    \begin{itemize}\footnotesize
+                        \item \texttt{idx\_cpu\_host\_time} on \texttt{(host, time DESC)}
+                        \item \texttt{idx\_cpu\_time} on \texttt{(time DESC)}
+                    \end{itemize}
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \begin{alertblock}{Scaling \& Operational Limitations}
+                \small
+                \begin{itemize}
+                    \item \textbf{No native SkipScan:} \texttt{DISTINCT ON (host)} performs a full index scan (loose index scan requires verbose \texttt{WITH RECURSIVE} CTEs).
+                    \item \textbf{Expensive purges:} row-level \texttt{DELETE} + \texttt{VACUUM} causes WAL amplification and bloat.
+                    \item \textbf{Manual partitioning:} PostgreSQL~16 supports declarative range partitioning, but partition lifecycle, compression, and SkipScan must be engineered manually.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 14: ARCHITECTURAL COMPARISON MATRIX
+% ==============================================================================
+\begin{frame}{Comparative Architectural Summary}
+    \framesubtitle{Structural trade-offs across storage, indexing, query language, updates, and retention}
+    \centering
+    \renewcommand{\arraystretch}{1.12}
+    \scriptsize
+    \begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+        \toprule
+        \textbf{Dimension} & \textbf{InfluxDB 2.7} & \textbf{TimescaleDB 2.x} & \textbf{PostgreSQL 16} \\
+        \midrule
+        \textbf{Storage} & TSM (LSM-Tree), immutable columnar files. & PG heap chunks (row active, optional columnar). & Monolithic row-oriented heap (8~KB) + MVCC. \\
+        \addlinespace[2pt]
+        \textbf{Indexing} & TSI hybrid inverted index (RAM + \texttt{mmap}) on tags. & Local per-chunk B-Trees + \texttt{SkipScan}. & Global B-Trees \texttt{(host, time DESC)} \& \texttt{(time DESC)}. \\
+        \addlinespace[2pt]
+        \textbf{Query Lang.} & Flux (data-flow) / legacy InfluxQL. & Full SQL + \texttt{time\_bucket()}, continuous aggs. & Standard SQL (\texttt{date\_trunc()}, windows). \\
+        \addlinespace[2pt]
+        \textbf{Partitioning} & Automatic time-based Shard Groups. & Automatic Hypertable Chunks (30-min here). & Unpartitioned baseline (manual DDL available). \\
+        \addlinespace[2pt]
+        \textbf{Updates} & Upsert-by-overwrite (exact tags + timestamp). & MVCC (decompression if chunk compressed). & MVCC row versioning + \texttt{autovacuum}. \\
+        \addlinespace[2pt]
+        \textbf{Retention} & Instant filesystem shard deletion. & Instant partition \texttt{DROP TABLE} (\texttt{drop\_chunks}). & Row-level \texttt{DELETE} + \texttt{VACUUM}. \\
+        \bottomrule
+    \end{tabularx}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 15: PART 3 TRANSITION
+% ==============================================================================
+\sectionslide{Part 3}{Empirical Benchmark \& \\ Recommendations}{Experimental protocol, scaling curves, EXPLAIN proofs, and architectural verdict}
+
+% ==============================================================================
+% SLIDE 16: PROTOCOL, 2D SCALING & HARDWARE ISOLATION
+% ==============================================================================
+\begin{frame}{Experimental Protocol \& Two-Dimensional Scaling}
+    \framesubtitle{Eliminating container IPC noise under strict hardware quotas ($10^3 \rightarrow 10^6$ rows)}
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \begin{block}{2D TSBS Scale Factors (10-second interval)}
+                \centering\scriptsize
+                \renewcommand{\arraystretch}{1.15}
+                \begin{tabular}{l r r l}
+                    \toprule
+                    \textbf{Scale} & \textbf{Rows} & \textbf{Meters} & \textbf{Time Span} \\
+                    \midrule
+                    \textbf{S (1K)} & 1,000 & 10 & 16m 30s (100 ticks) \\
+                    \textbf{M (10K)} & 10,000 & 100 & 16m 30s (100 ticks) \\
+                    \textbf{L (100K)} & 100,000 & 1,000 & 16m 30s (100 ticks) \\
+                    \textbf{XL (1M)} & 1,000,000 & 1,000 & 2h 46m 30s (1,000 ticks) \\
+                    \bottomrule
+                \end{tabular}
+                \vspace{0.15cm}
+                \raggedright\footnotesize
+                1K$\rightarrow$100K scales device cardinality inside 1 chunk; 100K$\rightarrow$1M keeps 1,000 hosts fixed and scales duration $10\times$ (6 chunks).
+            \end{block}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \begin{exampleblock}{Isolation \& Timing Harness}
+                \footnotesize
+                \begin{itemize}
+                    \item \textbf{Host:} Intel i5-14600KF, 32~GB DDR5, 1~TB NVMe, Docker v27.2 (WSL2).
+                    \item \textbf{Strict quotas:} \texttt{cpus: '2.0'}, \texttt{memory: 4G} per container.
+                    \item \textbf{Direct TCP connections:} \texttt{psycopg2} (5432/5433) \& \texttt{influxdb-client} (8086) --- avoids $\sim 70\text{--}90\text{ ms}$ \texttt{docker exec} overhead.
+                    \item \textbf{Protocol ($n=6$):} Run~1 (cold) discarded; mean $\mu \pm \sigma$ over runs 2--6 via \texttt{time.perf\_counter()}.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 17: EFFECTIVE CONFIGURATIONS & THREATS TO VALIDITY
+% ==============================================================================
+\begin{frame}{Evaluated Configurations \& Threats to Validity}
+    \framesubtitle{Explicit methodological caveats documented before interpreting results}
+    \begin{columns}[T]
+        \begin{column}{0.46\textwidth}
+            \centering\scriptsize
+            \renewcommand{\arraystretch}{1.18}
+            \begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+                \toprule
+                \textbf{Setting} & \textbf{TimescaleDB} & \textbf{PostgreSQL} \\
+                \midrule
+                \texttt{shared\_buffers} & \textbf{1 GB} (\texttt{tune}) & \textbf{128 MB} (stock) \\
+                \texttt{max\_workers} & 1 / gather & 2 / gather \\
+                Chunks & 30-min (6 @ 1M) & Unpartitioned \\
+                Compression & Disabled & None \\
+                SQL payload & 2 tags, 3 fields & 2 tags, 3 fields \\
+                \midrule
+                \textbf{InfluxDB 2.7} & \multicolumn{2}{l}{TSM on; \textbf{10 tags, 10 int64 fields}} \\
+                \bottomrule
+            \end{tabularx}
+        \end{column}
+        \begin{column}{0.51\textwidth}
+            \begin{alertblock}{Key Methodological Caveats}
+                \footnotesize
+                \begin{itemize}
+                    \item \textbf{Config asymmetry:} \texttt{timescaledb-tune} gives 1~GB \texttt{shared\_buffers} vs.\ 128~MB stock PG (partly impacts range/rollup gaps; \texttt{lastpoint} $37\times$ buffer drop is algorithmic).
+                    \item \textbf{Ingestion asymmetry:} InfluxDB ingests 10 tags + 10 fields vs.\ 2 tags + 3 fields for SQL.
+                    \item \textbf{Planner \& boundaries:} No forced \texttt{ANALYZE} (200 est.\ vs.\ 1,000 actual rows); 1h window aligns cleanly with two 30-min chunks.
+                    \item \textbf{Scope limits:} Unmeasured disk compression, fixed warm predicates (low $\sigma$), and Flux \texttt{createEmpty: true} padding at 1K--100K.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 18: BULK-LOAD INGESTION PIPELINE
+% ==============================================================================
+\begin{frame}{End-to-End Bulk-Load Ingestion Pipeline ($1\text{K} \rightarrow 1\text{M}$)}
+    \framesubtitle{Single-run in-memory POSIX pipe streaming via \texttt{setup\_and\_stream.sh} (\texttt{docker exec -i})}
+    \centering
+    \renewcommand{\arraystretch}{1.22}
+    \footnotesize
+    \adjustbox{max width=\linewidth}{%
+    \begin{tabular}{l r r r r}
+        \toprule
+        \textbf{Database Engine} & \textbf{1K (s)} & \textbf{10K (s)} & \textbf{100K (s)} & \textbf{1M (s) \& Effective Rate} \\
+        \midrule
+        \textbf{TimescaleDB 2.x} (\texttt{COPY}, 2 tags / 3 fields) & 0.14 & 0.32 & 1.71 & \textbf{10.73 s} ($\sim 93{,}197\text{ rows/s}$) \\
+        \textbf{PostgreSQL 16} (\texttt{COPY}, 2 tags / 3 fields) & 0.12 & 0.34 & 1.82 & 11.44 s ($\sim 87{,}410\text{ rows/s}$) \\
+        \textbf{InfluxDB 2.7} (\texttt{LP}, 10 tags / 10 fields) & 0.45 & 0.88 & 3.65 & 22.72 s ($\sim 44{,}020\text{ rows/s}$) \\
+        \bottomrule
+    \end{tabular}}
+    \vspace{0.25cm}
+    \begin{block}{Interpretation}
+        \small
+        \begin{itemize}
+            \item Durations measure the \textbf{full pipeline} (TSBS generation + \texttt{gawk} projection + container stdin pipe + DB load) with no disk materialization.
+            \item The 6\% gap between TimescaleDB and PostgreSQL falls within single-run variance.
+            \item InfluxDB's 22.72~s reflects Line Protocol parsing \textbf{and} ingesting $3.3\times$ more field values across 10 tags (10,000 distinct series).
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 19: COMPLETE LATENCY SUMMARY TABLE
+% ==============================================================================
+\begin{frame}{Query Latency Summary Table (Mean $\pm$ Std in ms)}
+    \framesubtitle{Warm-cache direct TCP socket execution across runs 2--6 (2 vCPUs, 4 GB RAM)}
+    \centering
+    \renewcommand{\arraystretch}{1.1}
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \adjustbox{max width=\linewidth}{%
+    \begin{tabular}{l l r r r r}
+        \toprule
+        \textbf{Operation} & \textbf{Database Engine} & \textbf{1K (S)} & \textbf{10K (M)} & \textbf{100K (L)} & \textbf{1M (XL)} \\
+        \midrule
+        \multirow{3}{*}{\texttt{update-single}} & PostgreSQL 16 & $\mathbf{1.70 \pm 0.21}$ & $\mathbf{1.41 \pm 0.24}$ & $\mathbf{1.52 \pm 0.19}$ & $\mathbf{1.38 \pm 0.11}$ \\
+        & TimescaleDB 2.x & $1.85 \pm 0.19$ & $1.83 \pm 0.33$ & $1.59 \pm 0.13$ & $1.71 \pm 0.15$ \\
+        & InfluxDB 2.7 & $47.30 \pm 1.33$ & $47.98 \pm 1.33$ & $47.35 \pm 1.59$ & $47.69 \pm 0.58$ \\
+        \midrule
+        \multirow{3}{*}{\texttt{cpu-max-all-1}} & PostgreSQL 16 & $\mathbf{0.60 \pm 0.11}$ & $\mathbf{0.97 \pm 0.13}$ & $6.55 \pm 0.32$ & $21.58 \pm 0.69$ \\
+        & TimescaleDB 2.x & $0.70 \pm 0.07$ & $1.57 \pm 0.22$ & $\mathbf{5.43 \pm 0.28}$ & $\mathbf{12.00 \pm 0.45}$ \\
+        & InfluxDB 2.7 & $47.50 \pm 0.34$ & $50.50 \pm 3.45$ & $40.37 \pm 2.34$ & $42.35 \pm 2.17$ \\
+        \midrule
+        \multirow{3}{*}{\texttt{lastpoint}} & PostgreSQL 16 & $0.83 \pm 0.11$ & $5.68 \pm 0.28$ & $15.74 \pm 0.59$ & $217.08 \pm 10.23$ \\
+        & TimescaleDB 2.x & $\mathbf{0.62 \pm 0.07}$ & $\mathbf{1.16 \pm 0.13}$ & $\mathbf{7.02 \pm 0.26}$ & $\mathbf{43.18 \pm 0.97}$ \\
+        & InfluxDB 2.7 & $47.19 \pm 1.05$ & $55.22 \pm 3.38$ & $95.05 \pm 4.31$ & $132.76 \pm 9.14$ \\
+        \midrule
+        \multirow{3}{*}{\texttt{double-groupby}} & PostgreSQL 16 & $1.11 \pm 0.09$ & $3.22 \pm 0.14$ & $24.76 \pm 0.75$ & $78.93 \pm 0.70$ \\
+        & TimescaleDB 2.x & $\mathbf{0.90 \pm 0.14}$ & $\mathbf{2.48 \pm 0.10}$ & $\mathbf{15.90 \pm 0.69}$ & $\mathbf{31.35 \pm 0.85}$ \\
+        & InfluxDB 2.7 & $49.34 \pm 3.79$ & $53.17 \pm 3.77$ & $87.67 \pm 6.08$ & $124.73 \pm 5.33$ \\
+        \bottomrule
+    \end{tabular}}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 20: DEEP DIVE 1 - LASTPOINT & CPU-MAX-ALL-1 (REAL PLOTS + EXPLAIN)
+% ==============================================================================
+\begin{frame}{Scaling Curves \& \texttt{EXPLAIN} Proofs: \texttt{lastpoint} \& \texttt{cpu-max-all-1}}
+    \framesubtitle{Algorithmic SkipScan speedup ($37\times$ fewer buffer touches) and 67\% physical chunk exclusion}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \centering
+            \includegraphics[height=3.5cm]{../report/figures/plot_lastpoint.png}
+            \vspace{-0.1cm}
+            \begin{exampleblock}{\texttt{lastpoint} at 1M (5.0$\times$ Speedup)}
+                \scriptsize
+                \begin{itemize}
+                    \item \textbf{PG:} $217.08\text{ ms}$ ($\times 13.8$ from 100K$\rightarrow$1M, 1,000 hosts), \textbf{1,007,973 buffers} (1M hits + 7,973 reads).
+                    \item \textbf{TSDB:} $43.18\text{ ms}$, \texttt{SkipScan} touches \textbf{26,927 buffers} ($\mathbf{37\times}$ less I/O) across 6 chunks.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \centering
+            \includegraphics[height=3.5cm]{../report/figures/plot_cpu-max-all-1.png}
+            \vspace{-0.1cm}
+            \begin{block}{\texttt{cpu-max-all-1} at 1M (1.8$\times$ Speedup)}
+                \scriptsize
+                \begin{itemize}
+                    \item \textbf{Crossover:} PG slightly faster at 1K--10K; TSDB prunes \textbf{4/6 chunks (67\%)} at 1M (3,760 vs.\ 4,433 buffers).
+                    \item \textbf{Nuance:} Isolated \texttt{EXPLAIN} ran PG in 15.31~ms (2 workers) vs.\ TSDB 17.61~ms (1 worker).
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 21: DEEP DIVE 2 - DOUBLE-GROUPBY-ALL & UPDATE-SINGLE (REAL PLOTS)
+% ==============================================================================
+\begin{frame}{Scaling Curves: \texttt{double-groupby-all} \& \texttt{update-single}}
+    \framesubtitle{Multi-series Flux regrouping overhead vs.\ flat sub-2 ms relational point mutations}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \centering
+            \includegraphics[height=3.5cm]{../report/figures/plot_double-groupby-all.png}
+            \vspace{-0.1cm}
+            \begin{block}{\texttt{double-groupby-all} at 1M (540 rows)}
+                \scriptsize
+                \begin{itemize}
+                    \item \textbf{TSDB:} $31.35\text{ ms}$ ($2.5\times$ vs.\ PG $78.93\text{ ms}$: pruning, \texttt{Parallel Append}, 1~GB \texttt{shared\_buffers}).
+                    \item \textbf{InfluxDB:} $124.73\text{ ms}$ ($4.0\times$ slower): $\sim 40\text{--}48\text{ ms}$ HTTP/client floor + regrouping 1,000 hosts by \texttt{region}.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \centering
+            \includegraphics[height=3.5cm]{../report/figures/plot_update-single.png}
+            \vspace{-0.1cm}
+            \begin{exampleblock}{\texttt{update-single} (1K $\rightarrow$ 1M)}
+                \scriptsize
+                \begin{itemize}
+                    \item \textbf{PG (1.38 ms) / TSDB (1.71 ms):} Flat sub-2~ms floor (TCP round-trip + MVCC \texttt{COMMIT}), no degradation up to 1M.
+                    \item \textbf{InfluxDB (47.69 ms):} Synchronous full-tag HTTP overwrite floor.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 22: VIVAQUA CAPACITY PLANNING & CIO DECISION MATRIX
+% ==============================================================================
+\begin{frame}{Decision Matrix for CIOs \& Vivaqua Capacity Planning}
+    \framesubtitle{Translating empirical trade-offs into enterprise architecture guidelines}
+    \centering
+    \renewcommand{\arraystretch}{1.04}
+    \scriptsize
+    \begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+        \toprule
+        \textbf{Criterion} & \textbf{TimescaleDB 2.x} & \textbf{InfluxDB 2.7} & \textbf{Vanilla PostgreSQL 16} \\
+        \midrule
+        \textbf{Best Fit} & Smart Water Metering (Vivaqua), industrial IoT, ERP/GIS joins. & DevOps observability, ephemeral metrics \& logs. & Traditional OLTP, low-volume telemetry. \\
+        \textbf{Data \& Joins} & Relational SQL; native joins with billing \& PostGIS. & Schemaless; costly cross-series joins in Flux. & Relational SQL; native ACID joins. \\
+        \textbf{Performance} & Leads \texttt{lastpoint} (43.2~ms), \texttt{cpu-max} (12.0~ms), roll-ups (31.4~ms). & Good write model; Flux floor ($\sim 45$~ms) \& roll-up overhead (124.7~ms). & Fast updates (1.4~ms); degrades on \texttt{lastpoint} (217.1~ms). \\
+        \textbf{CIO Verdict} & \textbf{Reference choice} for telemetry + business data. & \textbf{Recommended} for pure schemaless IT observability. & \textbf{Viable at moderate scale}; needs manual partitioning. \\
+        \bottomrule
+    \end{tabularx}
+    \vspace{0.1cm}
+    \begin{alertblock}{Vivaqua Capacity Scope (100k meters @ 10s $\Rightarrow$ 10k rows/s, $\sim$864M/day)}
+        \scriptsize
+        Single-run bulk loads reached $\sim 93\text{k}$ (TSDB), $\sim 87\text{k}$ (PG), and $\sim 44\text{k}$ rows/s (InfluxDB, 10 fields). However, \textbf{1M rows = 100 seconds} of production load; multi-day sustained ingestion, disk compression, and TSI cardinality $>100\text{K}$ series remain future work.
+    \end{alertblock}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 23: THEORETICAL PERSPECTIVE (TSDB vs MOBILITYDB)
+% ==============================================================================
+\begin{frame}{Theoretical Perspective: TSDBs vs.\ MobilityDB}
+    \framesubtitle{Closing the loop with INFO-H-415 and Ahmed, G\'omez, Vaisman \& Zim\'anyi (VLDBJ 2025)}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{TSDBs (InfluxDB / TimescaleDB)}
+                \small
+                \begin{itemize}
+                    \item Model high-frequency \textbf{discrete point timestamping} streams (valid-time instants).
+                    \item Co-locate entity/series values on disk (TSM blocks or \texttt{host}-segmented chunks) + native \texttt{time\_bucket()} roll-ups.
+                    \item \textbf{Vivaqua Role:} Stationary smart water meter telemetry.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{MobilityDB (VLDBJ 34(1):11, 2025)}
+                \small
+                \begin{itemize}
+                    \item Reconciles tuple and \textbf{attribute timestamping} via compact temporal types (\texttt{tfloat}, \texttt{tint}, \texttt{tgeompoint}).
+                    \item Models \textbf{continuous evolutions} with interpolation, eliminating 1NF SQL coalescing \& timeline splitting.
+                    \item \textbf{Vivaqua Role:} Mobile repair fleets \& evolving network topologies.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+    \vspace{0.25cm}
+    \centering
+    {\small\textbf{Unified Future Outlook:} Combine \textbf{TimescaleDB} + \textbf{MobilityDB} + \textbf{PostGIS} inside a single PostgreSQL ecosystem.\par}
+\end{frame}
+
+% ==============================================================================
+% SLIDE 24: FINAL CONCLUSION & Q&A
+% ==============================================================================
+\begin{frame}{Conclusion \& Questions}
+    \framesubtitle{Key empirical and architectural takeaways}
+    \begin{columns}[T]
+        \begin{column}{0.59\textwidth}
+            \begin{itemize}\small
+                \item \textbf{Unpartitioned RDBMS hits a wall on latest-value scans:} PostgreSQL jumps $\times 13.8$ (100K$\rightarrow$1M) to $217.08\text{ ms}$ ($>10^6$ buffer touches).
+                \item \textbf{TimescaleDB excels on hybrid telemetry + SQL:} $5.0\times$ faster \texttt{lastpoint} (\texttt{SkipScan}, $37\times$ fewer buffers), $1.8\times$ faster range peaks (67\% chunk pruning), $4.0\times$ faster roll-ups vs.\ Flux, and sub-2~ms ACID updates.
+                \item \textbf{InfluxDB~2.7 fits schemaless observability:} Strong TSM/TSI write model and instant shard purges, but penalized on analytics by HTTP/client baseline and Flux regrouping.
+                \item \textbf{Methodological honesty:} Config/payload asymmetries and 1M-row scope (100~s of Vivaqua load) are explicitly bounded.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.37\textwidth}
+            \begin{block}{Thank You!}
+                \centering\vspace{0.2cm}
+                \textbf{Questions \& Discussion}\\[0.25cm]
+                \footnotesize
+                \textbf{Subgroup A:} Aymane El Homaidi, Wassim Turk\\
+                \textbf{Subgroup B:} Zakaria M'Hamdi, Moncef Ghorafi\\[0.25cm]
+                \textit{ULB --- INFO-H-415 (2025--2026)}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\end{document}

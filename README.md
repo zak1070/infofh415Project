@@ -7,8 +7,8 @@
 * **Lecturer :** Prof. Esteban Zimányi
 * **Academic Year :** 2025–2026
 * **Group Members :**
-  * **Subgroup A (Theory & InfluxDB) :** Zakaria M'Hamdi, Moncef Ghorafi
-  * **Subgroup B (PostgreSQL Baseline, TimescaleDB & Benchmarking) :** Aymane El Homaidi, Wassim Turk
+  * **Subgroup A (Theory & InfluxDB) :** Aymane El Homaidi, Wassim Turk
+  * **Subgroup B (PostgreSQL Baseline, TimescaleDB & Benchmarking) :** Zakaria M'Hamdi, Moncef Ghorafi
 
 ---
 
@@ -46,6 +46,9 @@ infofh415Project/
 │   └── sql/                      # DDL schema definitions for Postgres and TimescaleDB
 │       ├── init_postgres.sql
 │       └── init_timescale.sql
+├── presentation/                 # Defense slides (Beamer 16:9, 3 parts)
+│   ├── slides.tex                # Beamer LaTeX source
+│   └── slides.pdf                # Compiled presentation PDF (24 slides)
 └── report/                       # Final written academic report
     ├── main.tex                  # LaTeX source code
     ├── references.bib            # BibTeX bibliography
@@ -90,7 +93,7 @@ To generate the publication-ready log-log performance plots directly into `repor
 python plot_result.py
 ```
 
-### 3.5 Compiling the LaTeX Report
+### 3.5 Compiling the LaTeX Report & Presentation
 From the `report/` directory:
 ```bash
 cd ../report
@@ -98,6 +101,12 @@ pdflatex main.tex
 bibtex main
 pdflatex main.tex
 pdflatex main.tex
+```
+From the `presentation/` directory:
+```bash
+cd ../presentation
+pdflatex slides.tex
+pdflatex slides.tex
 ```
 
 ---
