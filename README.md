@@ -48,8 +48,7 @@ infofh415Project/
 │       └── init_timescale.sql
 ├── presentation/                 # Defense slides (Beamer 16:9, 3 parts)
 │   ├── slides.tex                # Beamer LaTeX source
-│   ├── slides.pdf                # Compiled presentation PDF (24 slides)
-│   └── oral_script.md            # 40-minute slide-by-slide speaker script & Q&A prep
+│   └── slides.pdf                # Compiled presentation PDF (24 slides)
 └── report/                       # Final written academic report
     ├── main.tex                  # LaTeX source code
     ├── references.bib            # BibTeX bibliography
