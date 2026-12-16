@@ -5,7 +5,7 @@
 
 * **Institution :** Université Libre de Bruxelles (ULB) — Master in Computer Science
 * **Lecturer :** Prof. Esteban Zimányi
-* **Academic Year :** 2025–2026
+* **Academic Year :** 2026–2027
 * **Group Members :**
   * **Subgroup A (Theory & InfluxDB) :** Aymane El Homaidi, Wassim Turk
   * **Subgroup B (PostgreSQL Baseline, TimescaleDB & Benchmarking) :** Zakaria M'Hamdi, Moncef Ghorafi
@@ -48,7 +48,8 @@ infofh415Project/
 │       └── init_timescale.sql
 ├── presentation/                 # Defense slides (Beamer 16:9, 3 parts)
 │   ├── slides.tex                # Beamer LaTeX source
-│   └── slides.pdf                # Compiled presentation PDF (24 slides)
+│   ├── slides.pdf                # Compiled presentation PDF (24 slides)
+│   └── oral_script.md            # 40-minute slide-by-slide speaker script & Q&A prep
 └── report/                       # Final written academic report
     ├── main.tex                  # LaTeX source code
     ├── references.bib            # BibTeX bibliography
