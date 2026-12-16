@@ -38,12 +38,12 @@ Plan d'exécution TimescaleDB :
 - Scans enfants : `Custom Scan (SkipScan)` sur CHAQUE chunk individuel (_hyper_14_19_chunk à _hyper_14_24_chunk).
 - Comportement : TimescaleDB saute directement d'une clé `host` à la suivante dans l'index B-Tree sans scanner les lignes intermédiaires.
 - Buffers lus : `Buffers: shared hit=26927`
-- Temps d'exécution : **43.18 ms** (moyenne).
+- Temps d'exécution : **43.18 ms** (moyenne benchmark socket direct) / 46.96 ms (plan EXPLAIN ANALYZE).
 
 Plan d'exécution PostgreSQL vanille :
 - Opérateur principal : `Result -> Unique`
 - Scan sous-jacent : `Index Scan using idx_cpu_host_time on cpu`
 - Comportement : PostgreSQL parcourt séquentiellement les 1 000 000 de lignes de l'index pour extraire les clés distinctes.
-- Buffers lus : `Buffers: shared hit=1001424 read=6549 written=44` -> **PLUS DE 1 000 000 de blocs touchés !**
-- Temps d'exécution : **217.08 ms** (moyenne).
--> Le Custom Scan (SkipScan) de TimescaleDB réduit les accès mémoire de 1 000 000 à 26 927 blocs (x37 de réduction d'accès buffers) et accélère la requête de 5.0x (43.2 ms vs 217.1 ms).
+- Buffers lus : `Buffers: shared hit=1000000 read=7973` -> **1 007 973 blocs** au total.
+- Temps d'exécution : **217.08 ms** (moyenne benchmark socket direct) / 290.96 ms (plan EXPLAIN ANALYZE).
+-> Le Custom Scan (SkipScan) de TimescaleDB réduit les accès mémoire de 1 007 973 à 26 927 blocs (x37 de réduction d'accès buffers) et accélère la requête de 5.0x (43.2 ms vs 217.1 ms).

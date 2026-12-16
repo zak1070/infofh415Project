@@ -28,9 +28,8 @@ The benchmark workload is adapted from the industry-standard **TSBS** (*Time Ser
 ```text
 infofh415Project/
 ├── README.md                     # Project documentation and execution instructions
-├── appendix/                     # Raw execution plans (EXPLAIN ANALYZE BUFFERS)
+├── appendix/                     # Raw SQL execution plans (EXPLAIN ANALYZE BUFFERS)
 │   ├── chunk_pruning_analysis.txt
-│   ├── explain_influx.txt
 │   ├── explain_pg.txt
 │   ├── explain_pg_lastpoint.txt
 │   ├── explain_ts.txt
@@ -43,6 +42,7 @@ infofh415Project/
 │   ├── plot_result.py            # High-resolution log-log scaling curve generation
 │   ├── summary_queries_clean.csv # Raw benchmark results (warm mean ± std over 5 runs)
 │   ├── queries_read.md           # Formal specification of all benchmark queries
+│   ├── requirements.txt          # Python dependencies for benchmark and plotting
 │   └── sql/                      # DDL schema definitions for Postgres and TimescaleDB
 │       ├── init_postgres.sql
 │       └── init_timescale.sql
@@ -50,7 +50,7 @@ infofh415Project/
     ├── main.tex                  # LaTeX source code
     ├── references.bib            # BibTeX bibliography
     ├── figures/                  # Generated benchmark performance plots
-    └── main.pdf                  # Compiled final PDF report (19 pages)
+    └── main.pdf                  # Compiled final PDF report (14 pages)
 ```
 
 ---
@@ -59,9 +59,9 @@ infofh415Project/
 
 ### 3.1 Prerequisites
 * **Docker & Docker Compose** (tested with Docker Engine v27.2 on WSL2)
-* **Python 3.10+** with the following packages:
+* **Python 3.10+** with the packages listed in `projet/requirements.txt`:
   ```bash
-  pip install psycopg2-binary influxdb-client pandas matplotlib seaborn
+  pip install -r projet/requirements.txt
   ```
 * **Utilities :** `bash`, `gawk`, `git`
 
@@ -85,11 +85,10 @@ This script automatically:
 4. Logs execution latencies ($\mu \pm \sigma$) into `summary_queries_clean.csv`.
 
 ### 3.4 Generating Scaling Figures
-To generate the publication-ready log-log performance plots for the LaTeX report:
+To generate the publication-ready log-log performance plots directly into `report/figures/`:
 ```bash
 python plot_result.py
 ```
-The resulting figures (`plot_*.png`) are automatically synchronized to `report/figures/`.
 
 ### 3.5 Compiling the LaTeX Report
 From the `report/` directory:
@@ -107,5 +106,5 @@ pdflatex main.tex
 
 1. **Skip Scan Algorithmic Speedup (`lastpoint` at 1M rows) :** TimescaleDB executes in **43.18 ms** vs. **217.08 ms** for vanilla PostgreSQL (**5.0× speedup**). Low-level `EXPLAIN (ANALYZE, BUFFERS)` profiling proves a **37× reduction in memory buffer touches** (26,927 vs. 1,007,973), skipping directly across host prefix keys.
 2. **Physical Chunk Pruning (`cpu-max-all-1` at 1M rows) :** Automatic 30-minute chunking excludes 4 out of 6 chunks (**67% physical partition exclusion**), achieving **12.00 ms** vs. **21.58 ms** for PostgreSQL (**1.8× speedup**).
-3. **Point Update Stability (`update-single`) :** Direct socket execution achieves sub-2ms latency (**1.38 ms** for PostgreSQL, **1.71 ms** for TimescaleDB), confirming $O(\log N)$ B-tree index lookup efficiency under MVCC tuple versioning.
-4. **Capacity Planning Headroom :** Continuous single-node ingestion throughput reached **~93,197 rows/s** (TimescaleDB) and **~87,410 rows/s** (PostgreSQL), providing a **9× headroom** over the $10,000\text{ rows/s}$ required for an urban fleet of 100,000 smart water meters reporting at 10-second intervals.
+3. **Point Update Stability (`update-single`) :** Direct socket execution achieves flat sub-2ms latency (**1.38 ms** for PostgreSQL, **1.71 ms** for TimescaleDB) across 1K–1M rows, dominated by network round-trip and MVCC commit overhead with no observable scaling degradation.
+4. **Bulk-Load Pipeline Throughput :** Single-run streaming bulk loads at 1M rows reached **~93,197 rows/s** (TimescaleDB) and **~87,410 rows/s** (PostgreSQL) on 2 tags / 3 fields, vs. **~44,020 rows/s** (InfluxDB, ingesting all 10 tags and 10 fields). Note that 1M rows corresponds to 100 seconds of a 10,000 rows/s urban metering flux (multi-day sustained ingestion and compression remain future work).

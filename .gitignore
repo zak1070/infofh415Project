@@ -8,9 +8,7 @@ __pycache__/
 *.pyc
 
 # Datasets
-projet/datasets/devops_10k.txt
-projet/datasets/devops_100k.txt
-projet/datasets/devops_1m.txt
+projet/datasets/
 
 # Benchmark outputs
 projet/results_*.txt

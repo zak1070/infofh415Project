@@ -68,13 +68,6 @@ if [ ! -x "$GEN_BIN" ]; then
     fi
 fi
 
-mkdir -p datasets
-if [ ! -f "datasets/devops_1k.txt" ]; then
-    $GEN_BIN --use-case="cpu-only" --seed=123 --scale=10 \
-        --timestamp-start="2026-01-01T00:00:00Z" --timestamp-end="2026-01-01T00:16:40Z" \
-        --log-interval="10s" --format="influx" > datasets/devops_1k.txt
-fi
-
 INFLUX_TO_TSV='
 BEGIN { OFS = "\t" }
 /^cpu,/ {

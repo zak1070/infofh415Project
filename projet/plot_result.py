@@ -1,7 +1,7 @@
+import os
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
-import shutil
 
 # Configuration visuelle pour le rapport LaTeX
 sns.set_theme(style="whitegrid")
@@ -12,6 +12,9 @@ df["scale_num"] = df["scale"].str.lower().map(scale_map)
 
 query_types = df["query_type"].unique()
 palette = {"PostgreSQL": "#1f77b4", "TimescaleDB": "#ff7f0e", "InfluxDB": "#2ca02c"}
+
+out_dir = os.path.join("..", "report", "figures")
+os.makedirs(out_dir, exist_ok=True)
 
 for q in query_types:
     plt.figure(figsize=(8, 5))
@@ -41,14 +44,7 @@ for q in query_types:
     plt.grid(True, which="both", ls="--", alpha=0.6)
     plt.tight_layout()
     
-    filename = f"plot_{q}.png"
-    plt.savefig(filename, dpi=300)
+    out_path = os.path.join(out_dir, f"plot_{q}.png")
+    plt.savefig(out_path, dpi=300)
     plt.close()
-    
-    # Copier directement vers report/figures/
-    shutil.copy(filename, f"../report/figures/{filename}")
-    print(f"Graphique généré et copié : {filename}")
-
-# Synchroniser summary_queries.csv
-shutil.copy("summary_queries_clean.csv", "summary_queries.csv")
-print("summary_queries.csv mis à jour avec succès.")
+    print(f"Graphique généré : {out_path}")
