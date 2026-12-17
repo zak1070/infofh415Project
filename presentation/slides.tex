@@ -430,18 +430,39 @@
 \begin{frame}{TimescaleDB 2.x: Hypertables, Chunk Pruning \& SkipScan}
     \framesubtitle{Extending PostgreSQL 16 with automated temporal partitioning and custom scan nodes}
     \begin{columns}[T]
-        \begin{column}{0.50\textwidth}
-            \begin{block}{Hypertables \& Automatic Chunking}
-                \small
+        \begin{column}{0.51\textwidth}
+            \begin{block}{Hypertable Layout \& Chunk Pruning (1M Rows)}
+                \centering
+                \begin{tikzpicture}[
+                    >=Stealth,
+                    node distance=0.28cm,
+                    htbox/.style={draw=NavyPrimary, fill=NavyPrimary, text=white, font=\scriptsize\bfseries, rounded corners=2pt, minimum width=6.6cm, minimum height=0.52cm, align=center},
+                    chunkactive/.style={draw=TealHighlight, fill=TealHighlight!14, text=TextDark, font=\tiny\bfseries, rounded corners=2pt, minimum width=2.05cm, minimum height=0.72cm, align=center},
+                    chunkpruned/.style={draw=CardBorder, fill=SlateBg, text=TextMuted, font=\tiny, rounded corners=2pt, minimum width=2.05cm, minimum height=0.72cm, align=center}
+                ]
+                    \node[htbox] (ht) {Logical Hypertable: \texttt{cpu} (30-min intervals)};
+
+                    \node[chunkactive, below left=0.42cm and -2.05cm of ht] (c1) {Chunk 1\\[-1pt]\texttt{00:00--00:30}\\[-1pt]{\color{TealHighlight}SCANNED}};
+                    \node[chunkactive, right=0.18cm of c1] (c2) {Chunk 2\\[-1pt]\texttt{00:30--01:00}\\[-1pt]{\color{TealHighlight}SCANNED}};
+                    \node[chunkpruned, right=0.18cm of c2] (c3) {Chunk 3\\[-1pt]\texttt{01:00--01:30}\\[-1pt]PRUNED};
+
+                    \node[chunkpruned, below=0.2cm of c1] (c4) {Chunk 4\\[-1pt]\texttt{01:30--02:00}\\[-1pt]PRUNED};
+                    \node[chunkpruned, right=0.18cm of c4] (c5) {Chunk 5\\[-1pt]\texttt{02:00--02:30}\\[-1pt]PRUNED};
+                    \node[chunkpruned, right=0.18cm of c5] (c6) {Chunk 6\\[-1pt]\texttt{02:30--03:00}\\[-1pt]PRUNED};
+
+                    \draw[->, NavyPrimary, thick] (ht.south) -- ++(0,-0.16) -| (c1.north);
+                    \draw[->, NavyPrimary, thick] (ht.south) -- ++(0,-0.16) -| (c2.north);
+                    \draw[->, CardBorder, dashed] (ht.south) -- ++(0,-0.16) -| (c3.north);
+                \end{tikzpicture}
+                \vspace{0.08cm}
+                \raggedright\scriptsize
                 \begin{itemize}
-                    \item Single logical SQL table physically partitioned into disjoint child tables (\textbf{Chunks}).
-                    \item Configured to \texttt{INTERVAL '30 minutes'} $\Rightarrow$ 6 physical chunks at 1M rows (\texttt{\_hyper\_14\_19} to \texttt{\_24}).
-                    \item \textbf{Chunk Pruning:} planner hooks exclude non-overlapping chunks before scan execution.
+                    \item \textbf{Chunk Pruning:} planner excludes non-overlapping chunks before scan (\textbf{4/6 = 67\%} excluded on 1h window).
                     \item \textbf{Lifecycle:} instant \texttt{drop\_chunks()} via partition \texttt{DROP TABLE} (zero \texttt{VACUUM}).
                 \end{itemize}
             \end{block}
         \end{column}
-        \begin{column}{0.47\textwidth}
+        \begin{column}{0.46\textwidth}
             \begin{exampleblock}{Local Indexing, SkipScan \& Compression}
                 \small
                 \begin{itemize}
@@ -634,28 +655,29 @@
     \footnotesize
     \setlength{\tabcolsep}{4pt}
     \adjustbox{max width=\linewidth}{%
-    \begin{tabular}{l l r r r r}
+    \begin{tabular}{l l r r r r c}
         \toprule
-        \textbf{Operation} & \textbf{Database Engine} & \textbf{1K (S)} & \textbf{10K (M)} & \textbf{100K (L)} & \textbf{1M (XL)} \\
+        \textbf{Operation} & \textbf{Database Engine} & \textbf{1K (S)} & \textbf{10K (M)} & \textbf{100K (L)} & \textbf{1M (XL)} & \textbf{TSDB vs.\ PG (1M)} \\
         \midrule
-        \multirow{3}{*}{\texttt{update-single}} & PostgreSQL 16 & $\mathbf{1.70 \pm 0.21}$ & $\mathbf{1.41 \pm 0.24}$ & $\mathbf{1.52 \pm 0.19}$ & $\mathbf{1.38 \pm 0.11}$ \\
-        & TimescaleDB 2.x & $1.85 \pm 0.19$ & $1.83 \pm 0.33$ & $1.59 \pm 0.13$ & $1.71 \pm 0.15$ \\
-        & InfluxDB 2.7 & $47.30 \pm 1.33$ & $47.98 \pm 1.33$ & $47.35 \pm 1.59$ & $47.69 \pm 0.58$ \\
+        \multirow{3}{*}{\texttt{update-single}} & PostgreSQL 16 & $\mathbf{1.70 \pm 0.21}$ & $\mathbf{1.41 \pm 0.24}$ & $\mathbf{1.52 \pm 0.19}$ & $\mathbf{1.38 \pm 0.11}$ & \multirow{3}{*}{$0.81\times$ (both $<2\text{ ms}$)} \\
+        & TimescaleDB 2.x & $1.85 \pm 0.19$ & $1.83 \pm 0.33$ & $1.59 \pm 0.13$ & $1.71 \pm 0.15$ & \\
+        & InfluxDB 2.7 & $47.30 \pm 1.33$ & $47.98 \pm 1.33$ & $47.35 \pm 1.59$ & $47.69 \pm 0.58$ & \\
         \midrule
-        \multirow{3}{*}{\texttt{cpu-max-all-1}} & PostgreSQL 16 & $\mathbf{0.60 \pm 0.11}$ & $\mathbf{0.97 \pm 0.13}$ & $6.55 \pm 0.32$ & $21.58 \pm 0.69$ \\
-        & TimescaleDB 2.x & $0.70 \pm 0.07$ & $1.57 \pm 0.22$ & $\mathbf{5.43 \pm 0.28}$ & $\mathbf{12.00 \pm 0.45}$ \\
-        & InfluxDB 2.7 & $47.50 \pm 0.34$ & $50.50 \pm 3.45$ & $40.37 \pm 2.34$ & $42.35 \pm 2.17$ \\
+        \multirow{3}{*}{\texttt{cpu-max-all-1}} & PostgreSQL 16 & $\mathbf{0.60 \pm 0.11}$ & $\mathbf{0.97 \pm 0.13}$ & $6.55 \pm 0.32$ & $21.58 \pm 0.69$ & \multirow{3}{*}{\textbf{\color{TealHighlight}1.8$\times$ faster}} \\
+        & TimescaleDB 2.x & $0.70 \pm 0.07$ & $1.57 \pm 0.22$ & $\mathbf{5.43 \pm 0.28}$ & $\mathbf{12.00 \pm 0.45}$ & \\
+        & InfluxDB 2.7 & $47.50 \pm 0.34$ & $50.50 \pm 3.45$ & $40.37 \pm 2.34$ & $42.35 \pm 2.17$ & \\
         \midrule
-        \multirow{3}{*}{\texttt{lastpoint}} & PostgreSQL 16 & $0.83 \pm 0.11$ & $5.68 \pm 0.28$ & $15.74 \pm 0.59$ & $217.08 \pm 10.23$ \\
-        & TimescaleDB 2.x & $\mathbf{0.62 \pm 0.07}$ & $\mathbf{1.16 \pm 0.13}$ & $\mathbf{7.02 \pm 0.26}$ & $\mathbf{43.18 \pm 0.97}$ \\
-        & InfluxDB 2.7 & $47.19 \pm 1.05$ & $55.22 \pm 3.38$ & $95.05 \pm 4.31$ & $132.76 \pm 9.14$ \\
+        \multirow{3}{*}{\texttt{lastpoint}} & PostgreSQL 16 & $0.83 \pm 0.11$ & $5.68 \pm 0.28$ & $15.74 \pm 0.59$ & $217.08 \pm 10.23$ & \multirow{3}{*}{\textbf{\color{TealHighlight}5.0$\times$ faster}} \\
+        & TimescaleDB 2.x & $\mathbf{0.62 \pm 0.07}$ & $\mathbf{1.16 \pm 0.13}$ & $\mathbf{7.02 \pm 0.26}$ & $\mathbf{43.18 \pm 0.97}$ & \\
+        & InfluxDB 2.7 & $47.19 \pm 1.05$ & $55.22 \pm 3.38$ & $95.05 \pm 4.31$ & $132.76 \pm 9.14$ & \\
         \midrule
-        \multirow{3}{*}{\texttt{double-groupby}} & PostgreSQL 16 & $1.11 \pm 0.09$ & $3.22 \pm 0.14$ & $24.76 \pm 0.75$ & $78.93 \pm 0.70$ \\
-        & TimescaleDB 2.x & $\mathbf{0.90 \pm 0.14}$ & $\mathbf{2.48 \pm 0.10}$ & $\mathbf{15.90 \pm 0.69}$ & $\mathbf{31.35 \pm 0.85}$ \\
-        & InfluxDB 2.7 & $49.34 \pm 3.79$ & $53.17 \pm 3.77$ & $87.67 \pm 6.08$ & $124.73 \pm 5.33$ \\
+        \multirow{3}{*}{\texttt{double-groupby-all}} & PostgreSQL 16 & $1.11 \pm 0.09$ & $3.22 \pm 0.14$ & $24.76 \pm 0.75$ & $78.93 \pm 0.70$ & \multirow{3}{*}{\textbf{\color{TealHighlight}2.5$\times$ faster}} \\
+        & TimescaleDB 2.x & $\mathbf{0.90 \pm 0.14}$ & $\mathbf{2.48 \pm 0.10}$ & $\mathbf{15.90 \pm 0.69}$ & $\mathbf{31.35 \pm 0.85}$ & \\
+        & InfluxDB 2.7 & $49.34 \pm 3.79$ & $53.17 \pm 3.77$ & $87.67 \pm 6.08$ & $124.73 \pm 5.33$ & \\
         \bottomrule
     \end{tabular}}
 \end{frame}
+
 
 % ==============================================================================
 % SLIDE 20: DEEP DIVE 1 - LASTPOINT & CPU-MAX-ALL-1 (REAL PLOTS + EXPLAIN)
@@ -665,20 +687,20 @@
     \begin{columns}[T]
         \begin{column}{0.48\textwidth}
             \centering
-            \includegraphics[height=3.5cm]{../report/figures/plot_lastpoint.png}
-            \vspace{-0.1cm}
+            \includegraphics[height=3.95cm]{../report/figures/plot_lastpoint.png}
+            \par\vspace{0.05cm}
             \begin{exampleblock}{\texttt{lastpoint} at 1M (5.0$\times$ Speedup)}
                 \scriptsize
                 \begin{itemize}
                     \item \textbf{PG:} $217.08\text{ ms}$ ($\times 13.8$ from 100K$\rightarrow$1M, 1,000 hosts), \textbf{1,007,973 buffers} (1M hits + 7,973 reads).
-                    \item \textbf{TSDB:} $43.18\text{ ms}$, \texttt{SkipScan} touches \textbf{26,927 buffers} ($\mathbf{37\times}$ less I/O) across 6 chunks.
+                    \item \textbf{TSDB:} $43.18\text{ ms}$, \texttt{SkipScan} touches \textbf{26,927 buffers} ($\mathbf{37\times}$ less I/O, $-97.3\%$) across 6 chunks.
                 \end{itemize}
             \end{exampleblock}
         \end{column}
         \begin{column}{0.48\textwidth}
             \centering
-            \includegraphics[height=3.5cm]{../report/figures/plot_cpu-max-all-1.png}
-            \vspace{-0.1cm}
+            \includegraphics[height=3.95cm]{../report/figures/plot_cpu-max-all-1.png}
+            \par\vspace{0.05cm}
             \begin{block}{\texttt{cpu-max-all-1} at 1M (1.8$\times$ Speedup)}
                 \scriptsize
                 \begin{itemize}
@@ -690,6 +712,7 @@
     \end{columns}
 \end{frame}
 
+
 % ==============================================================================
 % SLIDE 21: DEEP DIVE 2 - DOUBLE-GROUPBY-ALL & UPDATE-SINGLE (REAL PLOTS)
 % ==============================================================================
@@ -698,30 +721,31 @@
     \begin{columns}[T]
         \begin{column}{0.48\textwidth}
             \centering
-            \includegraphics[height=3.5cm]{../report/figures/plot_double-groupby-all.png}
-            \vspace{-0.1cm}
+            \includegraphics[height=3.95cm]{../report/figures/plot_double-groupby-all.png}
+            \par\vspace{0.05cm}
             \begin{block}{\texttt{double-groupby-all} at 1M (540 rows)}
                 \scriptsize
                 \begin{itemize}
                     \item \textbf{TSDB:} $31.35\text{ ms}$ ($2.5\times$ vs.\ PG $78.93\text{ ms}$: pruning, \texttt{Parallel Append}, 1~GB \texttt{shared\_buffers}).
-                    \item \textbf{InfluxDB:} $124.73\text{ ms}$ ($4.0\times$ slower): $\sim 40\text{--}48\text{ ms}$ HTTP/client floor + regrouping 1,000 hosts by \texttt{region}.
+                    \item \textbf{InfluxDB:} $124.73\text{ ms}$ ($4.0\times$ slower): $\sim 40\text{--}48\text{ ms}$ HTTP/client floor + regrouping 1,000 hosts by \texttt{region} (unprofiled).
                 \end{itemize}
             \end{block}
         \end{column}
         \begin{column}{0.48\textwidth}
             \centering
-            \includegraphics[height=3.5cm]{../report/figures/plot_update-single.png}
-            \vspace{-0.1cm}
-            \begin{exampleblock}{\texttt{update-single} (1K $\rightarrow$ 1M)}
+            \includegraphics[height=3.95cm]{../report/figures/plot_update-single.png}
+            \par\vspace{0.05cm}
+            \begin{block}{\texttt{update-single} (1K $\rightarrow$ 1M)}
                 \scriptsize
                 \begin{itemize}
                     \item \textbf{PG (1.38 ms) / TSDB (1.71 ms):} Flat sub-2~ms floor (TCP round-trip + MVCC \texttt{COMMIT}), no degradation up to 1M.
                     \item \textbf{InfluxDB (47.69 ms):} Synchronous full-tag HTTP overwrite floor.
                 \end{itemize}
-            \end{exampleblock}
+            \end{block}
         \end{column}
     \end{columns}
 \end{frame}
+
 
 % ==============================================================================
 % SLIDE 22: VIVAQUA CAPACITY PLANNING & CIO DECISION MATRIX
@@ -729,22 +753,22 @@
 \begin{frame}{Decision Matrix for CIOs \& Vivaqua Capacity Planning}
     \framesubtitle{Translating empirical trade-offs into enterprise architecture guidelines}
     \centering
-    \renewcommand{\arraystretch}{1.04}
+    \renewcommand{\arraystretch}{1.08}
     \scriptsize
     \begin{tabularx}{\textwidth}{l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
         \toprule
-        \textbf{Criterion} & \textbf{TimescaleDB 2.x} & \textbf{InfluxDB 2.7} & \textbf{Vanilla PostgreSQL 16} \\
+        \textbf{Criterion} & {\color{TealHighlight}\textbf{TimescaleDB 2.x (Recommended)}} & \textbf{InfluxDB 2.7} & \textbf{Vanilla PostgreSQL 16} \\
         \midrule
-        \textbf{Best Fit} & Smart Water Metering (Vivaqua), industrial IoT, ERP/GIS joins. & DevOps observability, ephemeral metrics \& logs. & Traditional OLTP, low-volume telemetry. \\
-        \textbf{Data \& Joins} & Relational SQL; native joins with billing \& PostGIS. & Schemaless; costly cross-series joins in Flux. & Relational SQL; native ACID joins. \\
-        \textbf{Performance} & Leads \texttt{lastpoint} (43.2~ms), \texttt{cpu-max} (12.0~ms), roll-ups (31.4~ms). & Good write model; Flux floor ($\sim 45$~ms) \& roll-up overhead (124.7~ms). & Fast updates (1.4~ms); degrades on \texttt{lastpoint} (217.1~ms). \\
-        \textbf{CIO Verdict} & \textbf{Reference choice} for telemetry + business data. & \textbf{Recommended} for pure schemaless IT observability. & \textbf{Viable at moderate scale}; needs manual partitioning. \\
+        \textbf{Best Fit} & Smart Water Metering (Vivaqua), IoT, ERP/GIS joins. & DevOps observability, ephemeral metrics \& logs. & Traditional OLTP, low-volume telemetry. \\
+        \textbf{Data \& Joins} & Relational SQL; native billing \& PostGIS joins. & Schemaless; costly cross-series joins in Flux. & Relational SQL; native ACID joins. \\
+        \textbf{1M Latency} & Leads \texttt{lastpoint} (43.2~ms), \texttt{cpu-max} (12.0~ms), roll-ups (31.4~ms). & Good write model; HTTP floor ($\sim 45$~ms) \& roll-ups (124.7~ms). & Fast updates (1.4~ms); degrades on \texttt{lastpoint} (217.1~ms). \\
+        \textbf{CIO Verdict} & \textbf{Reference choice} for telemetry + business data. & \textbf{Best fit} for pure schemaless IT observability. & \textbf{Moderate scale only}; manual partitioning needed. \\
         \bottomrule
     \end{tabularx}
-    \vspace{0.1cm}
+    \vspace{0.15cm}
     \begin{alertblock}{Vivaqua Capacity Scope (100k meters @ 10s $\Rightarrow$ 10k rows/s, $\sim$864M/day)}
         \scriptsize
-        Single-run bulk loads reached $\sim 93\text{k}$ (TSDB), $\sim 87\text{k}$ (PG), and $\sim 44\text{k}$ rows/s (InfluxDB, 10 fields). However, \textbf{1M rows = 100 seconds} of production load; multi-day sustained ingestion, disk compression, and TSI cardinality $>100\text{K}$ series remain future work.
+        Single-run bulk loads reached $\sim 93\text{k}$ (TSDB), $\sim 87\text{k}$ (PG), and $\sim 44\text{k}$ rows/s (InfluxDB, 10 fields). However, \textbf{1M rows = 100 seconds} of production load; multi-day sustained ingestion, disk compression, and TSI cardinality $>100\text{K}$ series remain future work. \textit{(Next: combining stationary sensors with MobilityDB mobile fleets.)}
     \end{alertblock}
 \end{frame}
 
